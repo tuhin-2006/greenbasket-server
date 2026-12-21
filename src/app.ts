@@ -12,6 +12,7 @@ import cartRoutes from './routes/cart.routes.js';
 import categoryRoutes from './routes/category.routes.js';
 import customerRoutes from './routes/customer.routes.js';
 import managerRoutes from './routes/manager.routes.js';
+import notificationRoutes from './routes/notification.routes.js';
 import orderRoutes from './routes/order.routes.js';
 import paymentRoutes, { handleStripeWebhook } from './routes/payment.routes.js';
 import productRoutes from './routes/product.routes.js';
@@ -73,6 +74,7 @@ app.use('/api/manager', managerRoutes);
 app.use('/api/customer', customerRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/uploads', uploadRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // 404 handler (Express 5 compatible)
 app.use((_req: Request, res: Response) => {
