@@ -5,7 +5,18 @@ import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { errorHandler } from './middlewares/error.middleware.js';
+import adminRoutes from './routes/admin.routes.js';
+import aiRoutes from './routes/ai.routes.js';
 import authRoutes from './routes/auth.routes.js';
+import cartRoutes from './routes/cart.routes.js';
+import categoryRoutes from './routes/category.routes.js';
+import customerRoutes from './routes/customer.routes.js';
+import managerRoutes from './routes/manager.routes.js';
+import orderRoutes from './routes/order.routes.js';
+import paymentRoutes from './routes/payment.routes.js';
+import productRoutes from './routes/product.routes.js';
+import storeRoutes from './routes/store.routes.js';
+import userRoutes from './routes/user.routes.js';
 
 const app: Application = express();
 
@@ -20,7 +31,7 @@ app.use(
 app.use(
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 200,
+    max: 300,
     standardHeaders: true,
     legacyHeaders: false,
   }),
@@ -42,6 +53,17 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 // API Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/stores', storeRoutes);
+app.use('/api/categories', categoryRoutes);
+app.use('/api/products', productRoutes);
+app.use('/api/cart', cartRoutes);
+app.use('/api/orders', orderRoutes);
+app.use('/api/payments', paymentRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/manager', managerRoutes);
+app.use('/api/customer', customerRoutes);
+app.use('/api/ai', aiRoutes);
 
 // 404 handler (Express 5 compatible)
 app.use((_req: Request, res: Response) => {
