@@ -33,6 +33,8 @@ const chatSchema = z.object({
 
 router.post('/chat', aiLimiter, async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const parsed = chatSchema.parse(req.body);
+
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey || apiKey === 'your_google_gemini_api_key') {
       res.status(503).json({
@@ -41,8 +43,6 @@ router.post('/chat', aiLimiter, async (req: Request, res: Response, next: NextFu
       });
       return;
     }
-
-    const parsed = chatSchema.parse(req.body);
 
     // Fetch real catalogue context from MongoDB
     const allProducts = await Product.find()
