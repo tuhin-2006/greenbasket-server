@@ -5,13 +5,24 @@ import { Order } from '../models/Order.js';
 import { Payment } from '../models/Payment.js';
 import {
   createOrderCheckoutSession,
-  fulfillPaidOrder,
+  fulfillPaidOrders,
   getStripeClient,
-  markPaymentOutcome,
+  markPaymentOutcomeForOrders,
   recordWebhookEventOnce,
 } from '../services/stripe.service.js';
 
 const router = Router();
+
+function parseMetadataOrderIds(metadata?: Record<string, string> | null): string[] {
+  if (!metadata) return [];
+  if (metadata.orderIds) {
+    return metadata.orderIds
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean);
+  }
+  return metadata.orderId ? [metadata.orderId] : [];
+}
 
 // Raw webhook handler (exported so app.ts can mount BEFORE express.json())
 export async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
@@ -51,10 +62,10 @@ export async function handleStripeWebhook(req: Request, res: Response): Promise<
 
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object;
-      const orderId = session.metadata?.orderId;
-      if (orderId && session.payment_status === 'paid') {
-        await fulfillPaidOrder(
-          orderId,
+      const orderIds = parseMetadataOrderIds(session.metadata);
+      if (orderIds.length > 0 && session.payment_status === 'paid') {
+        await fulfillPaidOrders(
+          orderIds,
           session.id,
           typeof session.payment_intent === 'string' ? session.payment_intent : undefined,
           session.amount_total ?? undefined,
@@ -62,15 +73,18 @@ export async function handleStripeWebhook(req: Request, res: Response): Promise<
       }
     } else if (event.type === 'checkout.session.expired') {
       const session = event.data.object;
-      const orderId = session.metadata?.orderId;
-      if (orderId) {
-        await markPaymentOutcome(orderId, 'cancelled', session.id);
+      const orderIds = parseMetadataOrderIds(session.metadata);
+      if (orderIds.length > 0) {
+        await markPaymentOutcomeForOrders(orderIds, 'cancelled', session.id);
       }
     } else if (event.type === 'payment_intent.payment_failed') {
       const intent = event.data.object;
-      const payment = await Payment.findOne({ paymentIntentId: intent.id });
-      if (payment) {
-        await markPaymentOutcome(String(payment.order), 'failed');
+      const payments = await Payment.find({ paymentIntentId: intent.id });
+      if (payments.length > 0) {
+        await markPaymentOutcomeForOrders(
+          payments.map((p) => String(p.order)),
+          'failed',
+        );
       }
     }
 
@@ -83,7 +97,7 @@ export async function handleStripeWebhook(req: Request, res: Response): Promise<
 
 router.use(authenticate);
 
-// Create Stripe Checkout Session
+// Create Stripe Checkout Session (supports single order OR multi-store checkoutGroupId)
 router.post('/create-checkout-session', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     if (!getStripeClient()) {
@@ -94,16 +108,30 @@ router.post('/create-checkout-session', async (req: AuthRequest, res: Response, 
       return;
     }
 
-    const schema = z.object({ orderId: z.string().min(1) });
+    const schema = z
+      .object({
+        orderId: z.string().min(1).optional(),
+        checkoutGroupId: z.string().min(1).optional(),
+      })
+      .refine((data) => Boolean(data.orderId || data.checkoutGroupId), {
+        message: 'Either orderId or checkoutGroupId is required.',
+      });
     const parsed = schema.parse(req.body);
-    const order = await Order.findOne({ _id: parsed.orderId, customer: req.user!._id });
 
-    if (!order) {
+    const filter: Record<string, unknown> = { customer: req.user!._id };
+    if (parsed.checkoutGroupId) {
+      filter.checkoutGroupId = parsed.checkoutGroupId;
+    } else if (parsed.orderId) {
+      filter._id = parsed.orderId;
+    }
+
+    const orders = await Order.find(filter).sort({ createdAt: 1 });
+    if (orders.length === 0) {
       res.status(404).json({ success: false, message: 'Order not found.' });
       return;
     }
 
-    const session = await createOrderCheckoutSession(order, req.user!.email);
+    const session = await createOrderCheckoutSession(orders, req.user!.email);
     res.json({ success: true, url: session.url, sessionId: session.id });
   } catch (error) {
     next(error);
@@ -113,18 +141,32 @@ router.post('/create-checkout-session', async (req: AuthRequest, res: Response, 
 // Verify payment result — NEVER trusts success redirect alone; always checks Stripe API
 router.post('/verify', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const schema = z.object({
-      orderId: z.string().min(1),
-      sessionId: z.string().optional(),
-      outcome: z.enum(['success', 'fail', 'cancel']),
-    });
+    const schema = z
+      .object({
+        orderId: z.string().min(1).optional(),
+        checkoutGroupId: z.string().min(1).optional(),
+        sessionId: z.string().optional(),
+        outcome: z.enum(['success', 'fail', 'cancel']),
+      })
+      .refine((data) => Boolean(data.orderId || data.checkoutGroupId), {
+        message: 'Either orderId or checkoutGroupId is required.',
+      });
     const parsed = schema.parse(req.body);
 
-    const order = await Order.findOne({ _id: parsed.orderId, customer: req.user!._id });
-    if (!order) {
+    const filter: Record<string, unknown> = { customer: req.user!._id };
+    if (parsed.checkoutGroupId) {
+      filter.checkoutGroupId = parsed.checkoutGroupId;
+    } else if (parsed.orderId) {
+      filter._id = parsed.orderId;
+    }
+
+    const orders = await Order.find(filter);
+    if (orders.length === 0) {
       res.status(404).json({ success: false, message: 'Order not found.' });
       return;
     }
+
+    const targetOrderIds = orders.map((o) => String(o._id));
 
     if (parsed.outcome === 'success') {
       const stripe = getStripeClient();
@@ -152,7 +194,11 @@ router.post('/verify', async (req: AuthRequest, res: Response, next: NextFunctio
         return;
       }
 
-      if (session.metadata?.orderId && session.metadata.orderId !== String(order._id)) {
+      const sessionOrderIds = parseMetadataOrderIds(session.metadata);
+      const belongsToCustomer =
+        session.metadata?.customerId === String(req.user!._id) ||
+        targetOrderIds.some((id) => sessionOrderIds.includes(id));
+      if (!belongsToCustomer) {
         res.status(403).json({
           success: false,
           message: 'Payment session does not belong to this order.',
@@ -160,23 +206,33 @@ router.post('/verify', async (req: AuthRequest, res: Response, next: NextFunctio
         return;
       }
 
-      const updated = await fulfillPaidOrder(
-        String(order._id),
+      const updated = await fulfillPaidOrders(
+        sessionOrderIds.length > 0 ? sessionOrderIds : targetOrderIds,
         session.id,
         typeof session.payment_intent === 'string' ? session.payment_intent : undefined,
         session.amount_total ?? undefined,
       );
 
-      res.json({ success: true, message: 'Payment verified and confirmed.', data: updated });
+      res.json({
+        success: true,
+        message: 'Payment verified and confirmed.',
+        data: updated[0] ?? null,
+        orders: updated,
+      });
       return;
     }
 
-    const updated = await markPaymentOutcome(
-      String(order._id),
+    const updated = await markPaymentOutcomeForOrders(
+      targetOrderIds,
       parsed.outcome === 'cancel' ? 'cancelled' : 'failed',
       parsed.sessionId,
     );
-    res.json({ success: true, message: `Payment marked as ${parsed.outcome}.`, data: updated });
+    res.json({
+      success: true,
+      message: `Payment marked as ${parsed.outcome}.`,
+      data: updated[0] ?? null,
+      orders: updated,
+    });
   } catch (error) {
     next(error);
   }

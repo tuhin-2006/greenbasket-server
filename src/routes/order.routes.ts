@@ -247,6 +247,12 @@ router.patch('/:id/cancel', async (req: AuthRequest, res: Response, next: NextFu
     }
 
     order.orderStatus = 'cancelled';
+    if (order.paymentStatus !== 'paid') {
+      await Payment.findOneAndUpdate(
+        { order: order._id, status: { $ne: 'paid' } },
+        { $set: { status: 'cancelled' } },
+      );
+    }
     await order.save();
 
     for (const item of order.items) {
@@ -286,10 +292,25 @@ router.patch(
         }
       }
 
+      const previousStatus = order.orderStatus;
       order.orderStatus = parsed.orderStatus;
       if (parsed.orderStatus === 'delivered' && order.paymentMethod === 'cod') {
         order.paymentStatus = 'paid';
         await Payment.findOneAndUpdate({ order: order._id }, { status: 'paid', paidAt: new Date() });
+      }
+      if (parsed.orderStatus === 'cancelled' && previousStatus !== 'cancelled') {
+        if (order.paymentStatus !== 'paid') {
+          await Payment.findOneAndUpdate(
+            { order: order._id, status: { $ne: 'paid' } },
+            { $set: { status: 'cancelled' } },
+          );
+        }
+        for (const item of order.items) {
+          await Product.findByIdAndUpdate(item.product, {
+            $inc: { stock: item.quantity },
+            $set: { isAvailable: true },
+          });
+        }
       }
       await order.save();
       await createNotification({
