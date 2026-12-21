@@ -11,6 +11,8 @@ export interface IPayment extends Document {
   amount: number;
   currency: string;
   transactionId: string;
+  stripeSessionId?: string;
+  paymentIntentId?: string;
   status: TransactionStatus;
   paidAt?: Date | null;
   createdAt: Date;
@@ -27,6 +29,8 @@ const paymentSchema = new Schema<IPayment>(
     amount: { type: Number, required: true, min: 0 },
     currency: { type: String, default: 'USD' },
     transactionId: { type: String, required: true, unique: true, index: true },
+    stripeSessionId: { type: String, sparse: true, index: true },
+    paymentIntentId: { type: String, sparse: true, index: true },
     status: {
       type: String,
       enum: ['pending', 'paid', 'failed', 'cancelled', 'refunded'],
