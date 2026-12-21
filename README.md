@@ -4,7 +4,8 @@ Production-ready REST API for **GreenBasket — Smart Grocery Marketplace & Deli
 
 ## Project Links
 
-- **Live API URL:** _Pending Render deployment (add live URL after setting env vars)_
+- **Live API URL:** [https://server-taupe-theta-15.vercel.app](https://server-taupe-theta-15.vercel.app)
+- **Live Health Check:** [https://server-taupe-theta-15.vercel.app/api/health](https://server-taupe-theta-15.vercel.app/api/health)
 - **Server Repository:** [https://github.com/tuhin-2006/greenbasket-server](https://github.com/tuhin-2006/greenbasket-server)
 - **Client Repository:** [https://github.com/tuhin-2006/greenbasket-client](https://github.com/tuhin-2006/greenbasket-client)
 
