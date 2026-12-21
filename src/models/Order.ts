@@ -27,6 +27,8 @@ export interface IOrderItem {
 
 export interface IOrder extends Document {
   orderNumber: string;
+  checkoutGroupId?: string;
+  idempotencyKey?: string;
   customer: Types.ObjectId;
   customerName: string;
   store: Types.ObjectId;
@@ -69,6 +71,8 @@ const orderItemSchema = new Schema<IOrderItem>(
 const orderSchema = new Schema<IOrder>(
   {
     orderNumber: { type: String, required: true, unique: true, index: true },
+    checkoutGroupId: { type: String, index: true, default: '' },
+    idempotencyKey: { type: String, index: true, sparse: true },
     customer: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     customerName: { type: String, required: true },
     store: { type: Schema.Types.ObjectId, ref: 'Store', required: true, index: true },

@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Response } from 'express';
 import { z } from 'zod';
 import { authenticate, authorizeRoles, type AuthRequest } from '../middlewares/auth.middleware.js';
 import { Cart } from '../models/Cart.js';
-import { Order } from '../models/Order.js';
+import { Order, type IOrderItem } from '../models/Order.js';
 import { Payment } from '../models/Payment.js';
 import { Product } from '../models/Product.js';
 import { Store } from '../models/Store.js';
@@ -14,6 +14,7 @@ const DELIVERY_FEE = 2.5;
 const FREE_DELIVERY_THRESHOLD = 40;
 
 const createOrderSchema = z.object({
+  idempotencyKey: z.string().trim().max(120).optional(),
   items: z
     .array(
       z.object({
@@ -44,17 +45,40 @@ const statusUpdateSchema = z.object({
   ]),
 });
 
-// Create order — server strictly computes ALL prices, discounts, delivery fee, and totals from MongoDB
+// Create store-specific orders from a single (possibly multi-store) checkout
 router.post('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const parsed = createOrderSchema.parse(req.body);
+
+    // Prevent duplicate order creation using idempotencyKey
+    if (parsed.idempotencyKey) {
+      const existingOrders = await Order.find({
+        customer: req.user!._id,
+        idempotencyKey: parsed.idempotencyKey,
+      });
+      if (existingOrders.length > 0) {
+        res.status(200).json({
+          success: true,
+          message: 'Order already created for this checkout.',
+          data: {
+            orders: existingOrders,
+            order: existingOrders[0],
+            checkoutGroupId: existingOrders[0].checkoutGroupId,
+          },
+        });
+        return;
+      }
+    }
+
     const productIds = parsed.items.map((i) => i.productId);
     const products = await Product.find({ _id: { $in: productIds } });
     const productMap = new Map(products.map((p) => [String(p._id), p]));
 
-    let subtotal = 0;
-    let totalDiscount = 0;
-    const orderItems = [];
+    // Group validated items by storeId
+    const storeGroups = new Map<
+      string,
+      { storeId: typeof products[0]['store']; storeName: string; items: IOrderItem[]; subtotal: number; discount: number }
+    >();
 
     for (const reqItem of parsed.items) {
       const product = productMap.get(reqItem.productId);
@@ -78,10 +102,16 @@ router.post('/', async (req: AuthRequest, res: Response, next: NextFunction) => 
       const discountApplied = Number(((product.price - effectivePrice) * reqItem.quantity).toFixed(2));
       const lineTotal = Number((effectivePrice * reqItem.quantity).toFixed(2));
 
-      subtotal += regularLine;
-      totalDiscount += discountApplied;
+      const storeKey = String(product.store);
+      const group = storeGroups.get(storeKey) || {
+        storeId: product.store,
+        storeName: product.storeName,
+        items: [],
+        subtotal: 0,
+        discount: 0,
+      };
 
-      orderItems.push({
+      group.items.push({
         product: product._id,
         name: product.name,
         image: product.images[0] || '',
@@ -93,68 +123,88 @@ router.post('/', async (req: AuthRequest, res: Response, next: NextFunction) => 
         quantity: reqItem.quantity,
         lineTotal,
       });
+      group.subtotal += regularLine;
+      group.discount += discountApplied;
+      storeGroups.set(storeKey, group);
     }
 
-    const afterDiscount = Number((subtotal - totalDiscount).toFixed(2));
-    const deliveryCharge = afterDiscount >= FREE_DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE;
-    const totalAmount = Number((afterDiscount + deliveryCharge).toFixed(2));
-    const firstItem = orderItems[0];
-    const orderNumber = `GB-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
+    const checkoutGroupId = `CHK-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
+    const createdOrders = [];
+    let grandTotal = 0;
 
-    const order = await Order.create({
-      orderNumber,
-      customer: req.user!._id,
-      customerName: req.user!.name,
-      store: firstItem.store,
-      storeName: firstItem.storeName,
-      items: orderItems,
-      deliveryAddress: parsed.deliveryAddress,
-      subtotal: Number(subtotal.toFixed(2)),
-      discount: Number(totalDiscount.toFixed(2)),
-      deliveryCharge,
-      totalAmount,
-      paymentMethod: parsed.paymentMethod,
-      paymentStatus: 'unpaid',
-      orderStatus: 'pending',
-    });
+    for (const group of storeGroups.values()) {
+      const afterDiscount = Number((group.subtotal - group.discount).toFixed(2));
+      const deliveryCharge = afterDiscount >= FREE_DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE;
+      const totalAmount = Number((afterDiscount + deliveryCharge).toFixed(2));
+      grandTotal += totalAmount;
 
-    // Decrement stock safely
-    for (const item of orderItems) {
-      const updated = await Product.findByIdAndUpdate(
-        item.product,
-        { $inc: { stock: -item.quantity } },
-        { new: true },
-      );
-      if (updated && updated.stock <= 0) {
-        updated.stock = 0;
-        updated.isAvailable = false;
-        await updated.save();
+      const orderNumber = `GB-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const order = await Order.create({
+        orderNumber,
+        checkoutGroupId,
+        idempotencyKey: parsed.idempotencyKey,
+        customer: req.user!._id,
+        customerName: req.user!.name,
+        store: group.storeId,
+        storeName: group.storeName,
+        items: group.items,
+        deliveryAddress: parsed.deliveryAddress,
+        subtotal: Number(group.subtotal.toFixed(2)),
+        discount: Number(group.discount.toFixed(2)),
+        deliveryCharge,
+        totalAmount,
+        paymentMethod: parsed.paymentMethod,
+        paymentStatus: 'unpaid',
+        orderStatus: 'pending',
+      });
+
+      createdOrders.push(order);
+
+      // Decrement stock safely
+      for (const item of group.items) {
+        const updated = await Product.findByIdAndUpdate(
+          item.product,
+          { $inc: { stock: -item.quantity } },
+          { new: true },
+        );
+        if (updated && updated.stock <= 0) {
+          updated.stock = 0;
+          updated.isAvailable = false;
+          await updated.save();
+        }
       }
+
+      // Create store order payment record
+      const txnId = `TXN-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      await Payment.create({
+        order: order._id,
+        orderNumber: order.orderNumber,
+        customer: req.user!._id,
+        customerName: req.user!.name,
+        method: parsed.paymentMethod,
+        amount: totalAmount,
+        currency: 'USD',
+        transactionId: txnId,
+        status: 'pending',
+      });
     }
 
-    // Create initial Payment transaction record
-    const txnId = `TXN-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const payment = await Payment.create({
-      order: order._id,
-      orderNumber: order.orderNumber,
-      customer: req.user!._id,
-      customerName: req.user!.name,
-      method: parsed.paymentMethod,
-      amount: totalAmount,
-      currency: 'USD',
-      transactionId: txnId,
-      status: 'pending',
-    });
-
-    // Clear server-side cart for Cash on Delivery
     if (parsed.paymentMethod === 'cod') {
       await Cart.findOneAndUpdate({ user: req.user!._id }, { $set: { items: [] } });
     }
 
     res.status(201).json({
       success: true,
-      message: 'Order placed successfully.',
-      data: { order, payment },
+      message:
+        createdOrders.length > 1
+          ? `Placed ${createdOrders.length} store-specific orders successfully.`
+          : 'Order placed successfully.',
+      data: {
+        order: createdOrders[0],
+        orders: createdOrders,
+        checkoutGroupId,
+        grandTotal: Number(grandTotal.toFixed(2)),
+      },
     });
   } catch (error) {
     next(error);
@@ -171,7 +221,7 @@ router.get('/my', async (req: AuthRequest, res: Response, next: NextFunction) =>
   }
 });
 
-// Customer cancels own pending order
+// Customer cancels eligible order
 router.patch('/:id/cancel', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const order = await Order.findOne({ _id: req.params.id, customer: req.user!._id });
@@ -179,10 +229,10 @@ router.patch('/:id/cancel', async (req: AuthRequest, res: Response, next: NextFu
       res.status(404).json({ success: false, message: 'Order not found.' });
       return;
     }
-    if (['delivered', 'cancelled'].includes(order.orderStatus)) {
+    if (!['pending', 'confirmed'].includes(order.orderStatus)) {
       res.status(400).json({
         success: false,
-        message: `Order cannot be cancelled while ${order.orderStatus}.`,
+        message: `Order cannot be cancelled once it is ${order.orderStatus.replace(/_/g, ' ')}.`,
       });
       return;
     }
@@ -190,7 +240,6 @@ router.patch('/:id/cancel', async (req: AuthRequest, res: Response, next: NextFu
     order.orderStatus = 'cancelled';
     await order.save();
 
-    // Restore stock
     for (const item of order.items) {
       await Product.findByIdAndUpdate(item.product, {
         $inc: { stock: item.quantity },
@@ -204,7 +253,7 @@ router.patch('/:id/cancel', async (req: AuthRequest, res: Response, next: NextFu
   }
 });
 
-// Manager/Admin updates order status (strict store ownership check for managers)
+// Manager/Admin updates order status
 router.patch(
   '/:id/status',
   authorizeRoles('manager', 'admin'),
@@ -231,10 +280,7 @@ router.patch(
       order.orderStatus = parsed.orderStatus;
       if (parsed.orderStatus === 'delivered' && order.paymentMethod === 'cod') {
         order.paymentStatus = 'paid';
-        await Payment.findOneAndUpdate(
-          { order: order._id },
-          { status: 'paid', paidAt: new Date() },
-        );
+        await Payment.findOneAndUpdate({ order: order._id }, { status: 'paid', paidAt: new Date() });
       }
       await order.save();
 
