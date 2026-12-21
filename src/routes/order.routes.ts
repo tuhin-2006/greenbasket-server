@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticate, authorizeRoles, type AuthRequest } from '../middlewares/auth.middleware.js';
 import { Cart } from '../models/Cart.js';
 import { Order, type IOrderItem } from '../models/Order.js';
+import { createNotification } from '../models/Notification.js';
 import { Payment } from '../models/Payment.js';
 import { Product } from '../models/Product.js';
 import { Store } from '../models/Store.js';
@@ -187,6 +188,14 @@ router.post('/', async (req: AuthRequest, res: Response, next: NextFunction) => 
         transactionId: txnId,
         status: 'pending',
       });
+
+      await createNotification({
+        user: req.user!._id,
+        title: 'Order Placed',
+        message: `Your order ${order.orderNumber} from ${order.storeName} has been placed.`,
+        type: 'order',
+        link: '/dashboard/customer?tab=orders',
+      });
     }
 
     if (parsed.paymentMethod === 'cod') {
@@ -283,6 +292,13 @@ router.patch(
         await Payment.findOneAndUpdate({ order: order._id }, { status: 'paid', paidAt: new Date() });
       }
       await order.save();
+      await createNotification({
+        user: order.customer,
+        title: `Order ${parsed.orderStatus.replace(/_/g, ' ')}`,
+        message: `Order ${order.orderNumber} is now ${parsed.orderStatus.replace(/_/g, ' ')}.`,
+        type: 'order',
+        link: '/dashboard/customer?tab=orders',
+      });
 
       res.json({ success: true, data: order });
     } catch (error) {

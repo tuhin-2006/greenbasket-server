@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Response } from 'express';
 import { z } from 'zod';
 import { authenticate, authorizeRoles } from '../middlewares/auth.middleware.js';
 import { Order } from '../models/Order.js';
+import { createNotification } from '../models/Notification.js';
 import { Payment } from '../models/Payment.js';
 import { Product } from '../models/Product.js';
 import { Store } from '../models/Store.js';
@@ -125,6 +126,13 @@ router.patch('/managers/:id/status', async (req, res: Response, next: NextFuncti
       res.status(404).json({ success: false, message: 'Store Manager not found.' });
       return;
     }
+    await createNotification({
+      user: manager._id,
+      title: parsed.status === 'active' ? 'Manager Account Approved' : 'Account Status Updated',
+      message: `Your Store Manager account status is now "${parsed.status}".`,
+      type: 'account',
+      link: '/dashboard/manager',
+    });
     res.json({ success: true, data: manager });
   } catch (error) {
     next(error);

@@ -2,6 +2,7 @@ import Stripe from 'stripe';
 import { env } from '../config/env.js';
 import { Cart } from '../models/Cart.js';
 import { Order, type IOrder } from '../models/Order.js';
+import { createNotification } from '../models/Notification.js';
 import { Payment } from '../models/Payment.js';
 import { WebhookEvent } from '../models/WebhookEvent.js';
 
@@ -97,6 +98,13 @@ export async function fulfillPaidOrder(
 
   // Clear customer's cart only after verified payment confirmation
   await Cart.findOneAndUpdate({ user: order.customer }, { $set: { items: [] } });
+  await createNotification({
+    user: order.customer,
+    title: 'Payment Successful',
+    message: `Payment verified for order ${order.orderNumber} ($${order.totalAmount.toFixed(2)}).`,
+    type: 'payment',
+    link: '/dashboard/customer?tab=orders',
+  });
   return order;
 }
 
