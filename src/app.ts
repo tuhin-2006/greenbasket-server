@@ -3,6 +3,9 @@ import cors from 'cors';
 import express, { Application, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
+import { env } from './config/env.js';
+import { errorHandler } from './middlewares/error.middleware.js';
+import authRoutes from './routes/auth.routes.js';
 
 const app: Application = express();
 
@@ -10,7 +13,7 @@ const app: Application = express();
 app.use(helmet());
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: env.clientUrl,
     credentials: true,
   }),
 );
@@ -37,6 +40,9 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
+// API Routes
+app.use('/api/auth', authRoutes);
+
 // 404 handler (Express 5 compatible)
 app.use((_req: Request, res: Response) => {
   res.status(404).json({
@@ -44,5 +50,8 @@ app.use((_req: Request, res: Response) => {
     message: 'Route not found',
   });
 });
+
+// Global error handler
+app.use(errorHandler);
 
 export default app;
