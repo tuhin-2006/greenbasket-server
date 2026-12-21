@@ -6,11 +6,12 @@ import { Payment } from '../models/Payment.js';
 import { Product } from '../models/Product.js';
 import { Store } from '../models/Store.js';
 import { User } from '../models/User.js';
+import { toSlug } from '../utils/slug.js';
 
 const router = Router();
 router.use(authenticate, authorizeRoles('admin'));
 
-// Admin Dashboard Overview via MongoDB Aggregation Pipelines
+// Admin Overview with full MongoDB Aggregation Pipelines
 router.get('/overview', async (_req, res: Response, next: NextFunction) => {
   try {
     const [
@@ -21,6 +22,9 @@ router.get('/overview', async (_req, res: Response, next: NextFunction) => {
       orderStats,
       revenueStats,
       monthlyRevenue,
+      categoryDistribution,
+      orderStatusBreakdown,
+      recentOrders,
     ] = await Promise.all([
       User.countDocuments({ role: 'customer' }),
       User.countDocuments({ role: 'manager' }),
@@ -31,12 +35,8 @@ router.get('/overview', async (_req, res: Response, next: NextFunction) => {
           $group: {
             _id: null,
             totalOrders: { $sum: 1 },
-            pendingOrders: {
-              $sum: { $cond: [{ $eq: ['$orderStatus', 'pending'] }, 1, 0] },
-            },
-            deliveredOrders: {
-              $sum: { $cond: [{ $eq: ['$orderStatus', 'delivered'] }, 1, 0] },
-            },
+            pendingOrders: { $sum: { $cond: [{ $eq: ['$orderStatus', 'pending'] }, 1, 0] } },
+            deliveredOrders: { $sum: { $cond: [{ $eq: ['$orderStatus', 'delivered'] }, 1, 0] } },
           },
         },
       ]),
@@ -56,6 +56,15 @@ router.get('/overview', async (_req, res: Response, next: NextFunction) => {
         { $sort: { _id: 1 } },
         { $limit: 12 },
       ]),
+      Product.aggregate([
+        { $group: { _id: '$categoryName', count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+      ]),
+      Order.aggregate([
+        { $group: { _id: '$orderStatus', count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+      ]),
+      Order.find().sort({ createdAt: -1 }).limit(5).select('orderNumber customerName storeName totalAmount orderStatus paymentStatus createdAt'),
     ]);
 
     const orders = orderStats[0] || { totalOrders: 0, pendingOrders: 0, deliveredOrders: 0 };
@@ -73,6 +82,9 @@ router.get('/overview', async (_req, res: Response, next: NextFunction) => {
         deliveredOrders: orders.deliveredOrders,
         totalRevenue,
         monthlyRevenue,
+        categoryDistribution: categoryDistribution.map((c) => ({ name: c._id || 'Other', value: c.count })),
+        orderStatusBreakdown: orderStatusBreakdown.map((o) => ({ name: o._id, value: o.count })),
+        recentOrders,
       },
     });
   } catch (error) {
@@ -80,10 +92,18 @@ router.get('/overview', async (_req, res: Response, next: NextFunction) => {
   }
 });
 
-// View all Store Managers
-router.get('/managers', async (_req, res: Response, next: NextFunction) => {
+// Store Managers
+router.get('/managers', async (req, res: Response, next: NextFunction) => {
   try {
-    const managers = await User.find({ role: 'manager' })
+    const filter: Record<string, unknown> = { role: 'manager' };
+    if (typeof req.query.status === 'string' && req.query.status.trim()) {
+      filter.status = req.query.status.trim();
+    }
+    if (typeof req.query.search === 'string' && req.query.search.trim()) {
+      const regex = new RegExp(req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ name: regex }, { email: regex }, { storeName: regex }];
+    }
+    const managers = await User.find(filter)
       .select('name email avatarUrl status storeName createdAt')
       .sort({ createdAt: -1 });
     res.json({ success: true, data: managers });
@@ -92,11 +112,9 @@ router.get('/managers', async (_req, res: Response, next: NextFunction) => {
   }
 });
 
-// Activate / approve / deactivate Store Manager account
 router.patch('/managers/:id/status', async (req, res: Response, next: NextFunction) => {
   try {
-    const schema = z.object({ status: z.enum(['active', 'suspended', 'pending']) });
-    const parsed = schema.parse(req.body);
+    const parsed = z.object({ status: z.enum(['active', 'suspended', 'pending']) }).parse(req.body);
     const manager = await User.findOneAndUpdate(
       { _id: req.params.id, role: 'manager' },
       { status: parsed.status },
@@ -107,22 +125,167 @@ router.patch('/managers/:id/status', async (req, res: Response, next: NextFuncti
       res.status(404).json({ success: false, message: 'Store Manager not found.' });
       return;
     }
-
     res.json({ success: true, data: manager });
   } catch (error) {
     next(error);
   }
 });
 
-// View & filter payment transactions
+// All Users (customers & managers)
+router.get('/users', async (req, res: Response, next: NextFunction) => {
+  try {
+    const filter: Record<string, unknown> = { role: { $in: ['customer', 'manager'] } };
+    if (typeof req.query.role === 'string' && ['customer', 'manager'].includes(req.query.role)) {
+      filter.role = req.query.role;
+    }
+    if (typeof req.query.status === 'string' && req.query.status.trim()) {
+      filter.status = req.query.status.trim();
+    }
+    if (typeof req.query.search === 'string' && req.query.search.trim()) {
+      const regex = new RegExp(req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ name: regex }, { email: regex }];
+    }
+    const users = await User.find(filter)
+      .select('name email role status storeName createdAt')
+      .sort({ createdAt: -1 })
+      .limit(100);
+    res.json({ success: true, data: users });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.patch('/users/:id/status', async (req, res: Response, next: NextFunction) => {
+  try {
+    const parsed = z.object({ status: z.enum(['active', 'suspended', 'pending']) }).parse(req.body);
+    const user = await User.findOneAndUpdate(
+      { _id: req.params.id, role: { $in: ['customer', 'manager'] } },
+      { status: parsed.status },
+      { new: true },
+    ).select('name email role status');
+
+    if (!user) {
+      res.status(404).json({ success: false, message: 'User not found or cannot modify admin account.' });
+      return;
+    }
+    res.json({ success: true, data: user });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Stores Management
+router.get('/stores', async (_req, res: Response, next: NextFunction) => {
+  try {
+    const stores = await Store.find().populate('manager', 'name email').sort({ createdAt: -1 });
+    res.json({ success: true, data: stores });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/stores', async (req, res: Response, next: NextFunction) => {
+  try {
+    const schema = z.object({
+      name: z.string().trim().min(2).max(100),
+      managerId: z.string().min(1),
+      description: z.string().trim().max(500).optional(),
+      address: z.string().trim().min(5).max(250),
+      contact: z.string().trim().max(40).optional(),
+    });
+    const parsed = schema.parse(req.body);
+    const slug = `${toSlug(parsed.name)}-${Date.now().toString(36)}`;
+    const store = await Store.create({
+      name: parsed.name,
+      slug,
+      manager: parsed.managerId,
+      description: parsed.description || '',
+      address: parsed.address,
+      contact: parsed.contact || '',
+      status: 'active',
+    });
+    await User.findByIdAndUpdate(parsed.managerId, { storeName: store.name, status: 'active' });
+    res.status(201).json({ success: true, data: store });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.patch('/stores/:id', async (req, res: Response, next: NextFunction) => {
+  try {
+    const schema = z.object({
+      name: z.string().trim().min(2).max(100).optional(),
+      address: z.string().trim().min(5).max(250).optional(),
+      contact: z.string().trim().max(40).optional(),
+      status: z.enum(['active', 'inactive', 'pending']).optional(),
+    });
+    const parsed = schema.parse(req.body);
+    const store = await Store.findByIdAndUpdate(req.params.id, parsed, { new: true });
+    if (!store) {
+      res.status(404).json({ success: false, message: 'Store not found.' });
+      return;
+    }
+    res.json({ success: true, data: store });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.delete('/stores/:id', async (req, res: Response, next: NextFunction) => {
+  try {
+    const deleted = await Store.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ success: false, message: 'Store not found.' });
+      return;
+    }
+    res.json({ success: true, message: 'Store deleted.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Products (Admin view all with search & pagination)
+router.get('/products', async (req, res: Response, next: NextFunction) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
+    const filter: Record<string, unknown> = {};
+    if (typeof req.query.search === 'string' && req.query.search.trim()) {
+      const regex = new RegExp(req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.name = regex;
+    }
+    const [products, total] = await Promise.all([
+      Product.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+      Product.countDocuments(filter),
+    ]);
+    res.json({
+      success: true,
+      data: products,
+      pagination: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Transactions with status filter & pagination
 router.get('/transactions', async (req, res: Response, next: NextFunction) => {
   try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
     const filter: Record<string, unknown> = {};
     if (typeof req.query.status === 'string' && req.query.status.trim()) {
       filter.status = req.query.status.trim();
     }
-    const transactions = await Payment.find(filter).sort({ createdAt: -1 }).limit(100);
-    res.json({ success: true, data: transactions });
+    const [transactions, total] = await Promise.all([
+      Payment.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+      Payment.countDocuments(filter),
+    ]);
+    res.json({
+      success: true,
+      data: transactions,
+      pagination: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    });
   } catch (error) {
     next(error);
   }
