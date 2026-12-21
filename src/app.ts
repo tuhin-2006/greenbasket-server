@@ -22,20 +22,39 @@ import userRoutes from './routes/user.routes.js';
 
 const app: Application = express();
 
-// Security middleware
-app.use(helmet());
-app.use(
-  cors({
-    origin: env.clientUrl,
-    credentials: true,
-  }),
+// Trust Vercel proxy so express-rate-limit works reliably in serverless production
+app.set('trust proxy', 1);
+
+const allowedOrigins = Array.from(
+  new Set([
+    env.clientUrl.trim().replace(/\/+$/, ''),
+    'https://greenbasket-client-self.vercel.app',
+    'http://localhost:5173',
+  ]),
 );
+
+const corsOptions: cors.CorsOptions = {
+  origin: (origin, callback) => {
+    if (!origin) return callback(null, true);
+    const clean = origin.trim().replace(/\/+$/, '');
+    if (allowedOrigins.includes(clean)) return callback(null, true);
+    return callback(null, false);
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+};
+
+// Security & CORS middleware
+app.use(helmet());
+app.use(cors(corsOptions));
 app.use(
   rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 300,
     standardHeaders: true,
     legacyHeaders: false,
+    skip: (req) => req.method === 'OPTIONS',
   }),
 );
 
