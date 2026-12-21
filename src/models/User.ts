@@ -14,6 +14,7 @@ export interface IUser extends Document {
   provider: AuthProvider;
   googleId?: string;
   storeName?: string;
+  phone?: string;
   refreshTokenHash?: string | null;
   resetPasswordTokenHash?: string | null;
   resetPasswordExpiresAt?: Date | null;
@@ -70,6 +71,11 @@ const userSchema = new Schema<IUser>(
       sparse: true,
     },
     storeName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    phone: {
       type: String,
       trim: true,
       default: '',

@@ -3,17 +3,27 @@ import { z } from 'zod';
 import { authenticate, type AuthRequest } from '../middlewares/auth.middleware.js';
 import { Address } from '../models/Address.js';
 import { User } from '../models/User.js';
-import { sanitizeUser } from '../utils/auth.js';
+import { sanitizeUser, verifyPassword, hashPassword } from '../utils/auth.js';
 
 const router = Router();
 
 const updateProfileSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
+  phone: z.string().trim().max(30).optional(),
   avatarUrl: z
     .string()
     .trim()
     .refine((v) => !v || /^https?:\/\/.+/i.test(v), 'Invalid URL')
     .optional(),
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Current password is required.'),
+  newPassword: z
+    .string()
+    .min(6, 'Must be at least 6 characters.')
+    .regex(/[A-Z]/, 'Must include an uppercase letter.')
+    .regex(/[a-z]/, 'Must include a lowercase letter.'),
 });
 
 const addressSchema = z.object({
@@ -33,6 +43,7 @@ router.patch('/profile', async (req: AuthRequest, res: Response, next: NextFunct
     const parsed = updateProfileSchema.parse(req.body);
     const updates: Record<string, string> = {};
     if (parsed.name !== undefined) updates.name = parsed.name;
+    if (parsed.phone !== undefined) updates.phone = parsed.phone;
     if (parsed.avatarUrl !== undefined) updates.avatarUrl = parsed.avatarUrl;
 
     const user = await User.findByIdAndUpdate(req.user!._id, updates, { new: true });
@@ -41,6 +52,33 @@ router.patch('/profile', async (req: AuthRequest, res: Response, next: NextFunct
       return;
     }
     res.json({ success: true, user: sanitizeUser(user) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Change password
+router.patch('/change-password', async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const parsed = changePasswordSchema.parse(req.body);
+    const user = await User.findById(req.user!._id).select('+passwordHash');
+    if (!user || !user.passwordHash) {
+      res.status(400).json({
+        success: false,
+        message: 'Password change is not available for Google-only accounts.',
+      });
+      return;
+    }
+
+    const matches = await verifyPassword(parsed.currentPassword, user.passwordHash);
+    if (!matches) {
+      res.status(400).json({ success: false, message: 'Current password is incorrect.' });
+      return;
+    }
+
+    user.passwordHash = await hashPassword(parsed.newPassword);
+    await user.save();
+    res.json({ success: true, message: 'Password updated successfully.' });
   } catch (error) {
     next(error);
   }

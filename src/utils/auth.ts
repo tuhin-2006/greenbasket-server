@@ -83,5 +83,6 @@ export function sanitizeUser(user: IUser) {
     status: user.status,
     provider: user.provider,
     storeName: user.storeName || '',
+    phone: user.phone || '',
   };
 }
