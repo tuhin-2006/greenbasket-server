@@ -105,15 +105,39 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
   }
 });
 
-// List products of manager's assigned store
+// List products of manager's assigned store (search, category filter, pagination)
 router.get('/products', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const store = await resolveManagerStore(String(req.user!._id));
     if (!store) {
-      res.json({ success: true, data: [] });
+      res.json({
+        success: true,
+        data: [],
+        pagination: { total: 0, page: 1, limit: 10, totalPages: 1 },
+      });
       return;
     }
-    const products = await Product.find({ store: store._id }).sort({ createdAt: -1 });
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
+    const filter: Record<string, unknown> = { store: store._id };
+
+    if (typeof req.query.search === 'string' && req.query.search.trim()) {
+      const regex = new RegExp(req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.name = regex;
+    }
+    if (typeof req.query.category === 'string' && req.query.category.trim()) {
+      filter.categoryName = req.query.category.trim();
+    }
+
+    const [products, total] = await Promise.all([
+      Product.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
+      Product.countDocuments(filter),
+    ]);
+
     res.json({
       success: true,
       data: products.map((p) => ({
@@ -131,6 +155,12 @@ router.get('/products', async (req: AuthRequest, res: Response, next: NextFuncti
         isAvailable: p.isAvailable,
         isFeatured: p.isFeatured,
       })),
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
     });
   } catch (error) {
     next(error);
