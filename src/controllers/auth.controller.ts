@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env.js';
 import type { AuthRequest } from '../middlewares/auth.middleware.js';
 import { User } from '../models/User.js';
+import { sendPasswordResetEmail } from '../services/email.service.js';
 import {
   clearAuthCookies,
   generateRandomToken,
@@ -116,6 +117,7 @@ export async function login(req: Request, res: Response, next: NextFunction): Pr
       message: 'Signed in successfully.',
       user: sanitizeUser(user),
       accessToken,
+      refreshToken,
     });
   } catch (error) {
     next(error);
@@ -199,6 +201,7 @@ export async function googleLogin(req: Request, res: Response, next: NextFunctio
       message: 'Signed in with Google.',
       user: sanitizeUser(user),
       accessToken,
+      refreshToken,
     });
   } catch (error) {
     next(error);
@@ -207,7 +210,9 @@ export async function googleLogin(req: Request, res: Response, next: NextFunctio
 
 export async function refresh(req: Request, res: Response): Promise<void> {
   try {
-    const incomingToken = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    const bodyToken =
+      typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : undefined;
+    const incomingToken = (req.cookies?.[REFRESH_COOKIE] as string | undefined) || bodyToken;
     if (!incomingToken) {
       res.status(401).json({ success: false, message: 'Refresh token missing.' });
       return;
@@ -245,6 +250,7 @@ export async function refresh(req: Request, res: Response): Promise<void> {
       success: true,
       user: sanitizeUser(user),
       accessToken: newAccessToken,
+      refreshToken: newRefreshToken,
     });
   } catch {
     clearAuthCookies(res);
@@ -254,7 +260,9 @@ export async function refresh(req: Request, res: Response): Promise<void> {
 
 export async function logout(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const incomingToken = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    const bodyToken =
+      typeof req.body?.refreshToken === 'string' ? req.body.refreshToken : undefined;
+    const incomingToken = (req.cookies?.[REFRESH_COOKIE] as string | undefined) || bodyToken;
     if (incomingToken) {
       try {
         const decoded = verifyRefreshToken(incomingToken);
@@ -307,8 +315,16 @@ export async function forgotPassword(
     await user.save();
 
     const resetUrl = `${env.clientUrl}/reset-password?token=${rawToken}`;
+    const emailResult = await sendPasswordResetEmail({
+      to: user.email,
+      name: user.name,
+      resetUrl,
+    });
+
     if (!env.isProd) {
-      console.log(`[DEV] Password reset URL for ${user.email}: ${resetUrl}`);
+      console.log(
+        `[DEV] Password reset URL for ${user.email} (emailSent=${emailResult.sent}): ${resetUrl}`,
+      );
     }
 
     res.status(200).json({
