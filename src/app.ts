@@ -16,6 +16,7 @@ import orderRoutes from './routes/order.routes.js';
 import paymentRoutes, { handleStripeWebhook } from './routes/payment.routes.js';
 import productRoutes from './routes/product.routes.js';
 import storeRoutes from './routes/store.routes.js';
+import uploadRoutes from './routes/upload.routes.js';
 import userRoutes from './routes/user.routes.js';
 
 const app: Application = express();
@@ -71,6 +72,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/manager', managerRoutes);
 app.use('/api/customer', customerRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/uploads', uploadRoutes);
 
 // 404 handler (Express 5 compatible)
 app.use((_req: Request, res: Response) => {
