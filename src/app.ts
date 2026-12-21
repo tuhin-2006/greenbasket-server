@@ -13,7 +13,7 @@ import categoryRoutes from './routes/category.routes.js';
 import customerRoutes from './routes/customer.routes.js';
 import managerRoutes from './routes/manager.routes.js';
 import orderRoutes from './routes/order.routes.js';
-import paymentRoutes from './routes/payment.routes.js';
+import paymentRoutes, { handleStripeWebhook } from './routes/payment.routes.js';
 import productRoutes from './routes/product.routes.js';
 import storeRoutes from './routes/store.routes.js';
 import userRoutes from './routes/user.routes.js';
@@ -35,6 +35,13 @@ app.use(
     standardHeaders: true,
     legacyHeaders: false,
   }),
+);
+
+// IMPORTANT: Mount Stripe webhook BEFORE express.json() so signature verification gets raw bytes
+app.post(
+  '/api/payments/webhook',
+  express.raw({ type: 'application/json' }),
+  handleStripeWebhook,
 );
 
 // Parsers
