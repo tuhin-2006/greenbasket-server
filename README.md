@@ -1,72 +1,65 @@
 # GreenBasket — Server
 
-Backend REST API for **GreenBasket — Smart Grocery Marketplace & Delivery System**, built with Node.js, Express, TypeScript, and MongoDB.
+Production-ready REST API for **GreenBasket — Smart Grocery Marketplace & Delivery System**, built with Node.js, Express 5, TypeScript, and MongoDB Atlas (Mongoose).
 
-## Links
+## Project Links
 
-- **Live API URL:** _TBD (will be updated after deployment)_
-- **Frontend Client Repo:** [tuhin-2006/greenbasket-client](https://github.com/tuhin-2006/greenbasket-client)
+- **Live API URL:** _Pending Render deployment (add live URL after setting env vars)_
+- **Server Repository:** [https://github.com/tuhin-2006/greenbasket-server](https://github.com/tuhin-2006/greenbasket-server)
+- **Client Repository:** [https://github.com/tuhin-2006/greenbasket-client](https://github.com/tuhin-2006/greenbasket-client)
 
-## Purpose
+## Key Features
 
-Provides secure, role-based API services for GreenBasket — handling authentication, stores, grocery products, inventory, shopping carts, orders, payment transactions, MongoDB aggregation analytics, media uploads, and an AI-powered grocery shopping assistant.
+- **Authentication & Authorization:** JWT access (`15m`) & refresh (`7d`) HTTP-only cookies with rotation, SHA-256 token hashing, `bcrypt` password hashing, Google OAuth token verification, Forgot/Reset password flow, and strict RBAC (`customer`, `manager`, `admin`). Public Admin registration is blocked; Store Managers start `pending` until Admin approval.
+- **Database Models (Mongoose):** `User`, `Store`, `Category`, `Product`, `Cart`, `Address`, `Order`, `Payment`, `Session`, `WebhookEvent`, and `Notification`.
+- **Advanced Catalog & Store Scoping:** Search, category/store/price/discount/stock filters, sorting, and server-side pagination. Store Managers can only mutate products and orders belonging to their assigned store.
+- **Multi-Store Orders & Stripe Test Mode:** Server recalculates every price/discount/delivery total from MongoDB, splits multi-store checkouts into store-specific orders (`checkoutGroupId`), guards against duplicate checkouts (`idempotencyKey`), and verifies Stripe Checkout webhooks using raw-body signature verification + `WebhookEvent` deduplication.
+- **MongoDB Aggregation Analytics:** Powers Admin, Store Manager, and Customer dashboard overviews and charts.
+- **Google Gemini AI Assistant:** Catalogue-grounded `/api/ai/chat` endpoint validating every recommended product ID against MongoDB.
+- **Cloudinary Media Uploads:** Server-side `/api/uploads/image` restricted to JPEG/PNG/WebP up to 5MB.
+- **Notifications & Security:** MongoDB notification triggers, Helmet, CORS (`credentials: true`), Express Rate Limit, Zod validation, and centralized error handling.
 
-## Key Features (Planned)
+## API Documentation
 
-- **Authentication & Authorization:** JWT-based auth (with bcrypt password hashing) and strict role-based guards (`customer`, `manager`, `admin`).
-- **Store & Product Management:** CRUD operations, store-scoped manager access, advanced search, category filtering, and pagination.
-- **Cart, Orders & Status Workflow:** Quantity management, subtotal/discount/delivery calculation, order tracking (`pending` → `confirm` → `Ready for Delivery` → `Out for Delivery` → `delivered` / `cancel`).
-- **Payments & Transactions:** Stripe Checkout integration and Cash on Delivery with transaction logging and status filtering.
-- **Analytics:** MongoDB aggregation pipelines powering dynamic Admin, Store Manager, and Customer dashboard statistics.
-- **AI Grocery Assistant:** Google Gemini API endpoint (`@google/genai`) with catalogue-aware system prompts, loading/error handling, and rate limits.
-- **Media Upload & Security:** Cloudinary image upload SDK, Helmet, CORS, Cookie Parser, Express Rate Limit, and Zod request validation.
+See full endpoint reference in [API_DOCS.md](./API_DOCS.md).
 
-## Tech Stack & npm Packages
+Route groups mounted in `src/app.ts`:
+`/api/health`, `/api/auth`, `/api/users`, `/api/stores`, `/api/categories`, `/api/products`, `/api/cart`, `/api/orders`, `/api/payments` (incl. raw `/webhook`), `/api/admin`, `/api/manager`, `/api/customer`, `/api/ai`, `/api/uploads`, `/api/notifications`.
 
-### Core Dependencies
-- `express`, `mongoose`, `dotenv`
-- `jsonwebtoken`, `bcrypt`, `zod`
-- `stripe`, `@google/genai`, `cloudinary`
-- `helmet`, `cors`, `cookie-parser`, `express-rate-limit`
+## Installation & Local Development
 
-### Development Dependencies
-- `typescript`, `tsx`, `@types/*`
-- `eslint`, `typescript-eslint`, `prettier`
+```bash
+git clone https://github.com/tuhin-2006/greenbasket-server.git
+cd greenbasket-server
+npm install
+cp .env.example .env
+npm run dev
+```
 
-## Local Setup
+Runs at `http://localhost:5000`. Health check: `GET http://localhost:5000/api/health`.
 
-1. Clone the repository and install dependencies:
-   ```bash
-   git clone https://github.com/tuhin-2006/greenbasket-server.git
-   cd greenbasket-server
-   npm install
-   ```
-2. Copy `.env.example` to `.env` and fill in your credentials (never commit `.env`):
-   ```bash
-   cp .env.example .env
-   ```
-3. Start the development server (`http://localhost:5000`):
-   ```bash
-   npm run dev
-   ```
-4. Verify health check: `GET http://localhost:5000/api/health`
+## Admin Setup & Seed Script
 
-## Available Scripts
+Set `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` (and optionally `SEED_MANAGER_EMAIL`, `SEED_MANAGER_PASSWORD`) in `server/.env`, then run:
 
-| Script | Description |
-| --- | --- |
-| `npm run dev` | Start development server with `tsx watch` on port `5000` |
-| `npm run build` | Compile TypeScript to `dist/` |
-| `npm run start` | Run compiled production server (`dist/server.js`) |
-| `npm run typecheck` | Run TypeScript type checking |
-| `npm run lint` | Run ESLint |
-| `npm run format` | Format source files with Prettier |
+```bash
+npm run seed
+```
 
-## Environment Variables
+The seed script is idempotent and **never overwrites an existing Admin account**.
 
-See `.env.example` for the full list:
-- `PORT`, `NODE_ENV`, `CLIENT_URL`
-- `MONGODB_URI`, `JWT_SECRET`, `JWT_EXPIRES_IN`
-- `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
-- `GEMINI_API_KEY`, `GEMINI_MODEL`
-- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+## Environment Variables (`server/.env`)
+
+- **Core:** `PORT`, `NODE_ENV`, `CLIENT_URL`, `MONGODB_URI`
+- **Auth:** `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN`
+- **Google OAuth:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+- **Stripe (Test Mode):** `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
+- **Google Gemini AI:** `GEMINI_API_KEY`, `GEMINI_MODEL`
+- **Cloudinary:** `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+- **Seed:** `SEED_ADMIN_NAME`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_MANAGER_EMAIL`, `SEED_MANAGER_PASSWORD`
+
+## Deployment (Render / Vercel)
+
+- **`render.yaml`** is included for Render Web Service deployment (`npm install && npm run build`, start `npm start`, health check `/api/health`).
+- **`vercel.json`** is also included for Vercel Node deployment.
+- Remember to set `CLIENT_URL` to your deployed Vercel origin and configure Stripe's webhook URL to `<LIVE_SERVER_URL>/api/payments/webhook`.
