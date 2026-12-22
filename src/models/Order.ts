@@ -43,6 +43,8 @@ export interface IOrder extends Document {
   };
   subtotal: number;
   discount: number;
+  couponCode?: string;
+  couponDiscount?: number;
   deliveryCharge: number;
   totalAmount: number;
   paymentMethod: PaymentMethod;
@@ -87,6 +89,8 @@ const orderSchema = new Schema<IOrder>(
     },
     subtotal: { type: Number, required: true, min: 0 },
     discount: { type: Number, default: 0, min: 0 },
+    couponCode: { type: String, default: '' },
+    couponDiscount: { type: Number, default: 0, min: 0 },
     deliveryCharge: { type: Number, default: 0, min: 0 },
     totalAmount: { type: Number, required: true, min: 0 },
     paymentMethod: { type: String, enum: ['cod', 'stripe'], required: true },

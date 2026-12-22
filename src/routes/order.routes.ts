@@ -2,11 +2,13 @@ import { Router, type NextFunction, type Response } from 'express';
 import { z } from 'zod';
 import { authenticate, authorizeRoles, type AuthRequest } from '../middlewares/auth.middleware.js';
 import { Cart } from '../models/Cart.js';
+import { Coupon } from '../models/Coupon.js';
 import { Order, type IOrderItem } from '../models/Order.js';
 import { createNotification } from '../models/Notification.js';
 import { Payment } from '../models/Payment.js';
 import { Product } from '../models/Product.js';
 import { Store } from '../models/Store.js';
+import { validateCouponForSubtotal } from './coupon.routes.js';
 
 const router = Router();
 router.use(authenticate);
@@ -32,6 +34,7 @@ const createOrderSchema = z.object({
     notes: z.string().trim().max(300).optional(),
   }),
   paymentMethod: z.enum(['cod', 'stripe']),
+  couponCode: z.string().trim().max(30).optional(),
 });
 
 const statusUpdateSchema = z.object({
@@ -129,14 +132,49 @@ router.post('/', async (req: AuthRequest, res: Response, next: NextFunction) => 
       storeGroups.set(storeKey, group);
     }
 
+    // Server-side coupon validation (never trust client discount totals)
+    const groupsArray = Array.from(storeGroups.values());
+    const combinedAfterProductDiscount = Number(
+      groupsArray.reduce((sum, g) => sum + (g.subtotal - g.discount), 0).toFixed(2),
+    );
+    let appliedCouponCode = '';
+    let totalCouponDiscount = 0;
+    let couponIdToIncrement: unknown = null;
+
+    if (parsed.couponCode && parsed.couponCode.trim()) {
+      const check = await validateCouponForSubtotal(parsed.couponCode, combinedAfterProductDiscount);
+      if (!check.valid) {
+        res.status(400).json({ success: false, message: check.message });
+        return;
+      }
+      appliedCouponCode = check.coupon.code;
+      totalCouponDiscount = check.discountAmount;
+      couponIdToIncrement = check.coupon._id;
+    }
+
     const checkoutGroupId = `CHK-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
     const createdOrders = [];
     let grandTotal = 0;
+    let remainingCouponDiscount = totalCouponDiscount;
 
-    for (const group of storeGroups.values()) {
+    for (let idx = 0; idx < groupsArray.length; idx++) {
+      const group = groupsArray[idx];
       const afterDiscount = Number((group.subtotal - group.discount).toFixed(2));
+      let groupCouponDiscount = 0;
+      if (totalCouponDiscount > 0 && combinedAfterProductDiscount > 0) {
+        if (idx === groupsArray.length - 1) {
+          groupCouponDiscount = Number(
+            Math.min(remainingCouponDiscount, afterDiscount).toFixed(2),
+          );
+        } else {
+          const share = (afterDiscount / combinedAfterProductDiscount) * totalCouponDiscount;
+          groupCouponDiscount = Number(Math.min(share, afterDiscount).toFixed(2));
+          remainingCouponDiscount = Number((remainingCouponDiscount - groupCouponDiscount).toFixed(2));
+        }
+      }
+      const afterAllDiscounts = Number(Math.max(0, afterDiscount - groupCouponDiscount).toFixed(2));
       const deliveryCharge = afterDiscount >= FREE_DELIVERY_THRESHOLD ? 0 : DELIVERY_FEE;
-      const totalAmount = Number((afterDiscount + deliveryCharge).toFixed(2));
+      const totalAmount = Number((afterAllDiscounts + deliveryCharge).toFixed(2));
       grandTotal += totalAmount;
 
       const orderNumber = `GB-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -151,7 +189,9 @@ router.post('/', async (req: AuthRequest, res: Response, next: NextFunction) => 
         items: group.items,
         deliveryAddress: parsed.deliveryAddress,
         subtotal: Number(group.subtotal.toFixed(2)),
-        discount: Number(group.discount.toFixed(2)),
+        discount: Number((group.discount + groupCouponDiscount).toFixed(2)),
+        couponCode: appliedCouponCode,
+        couponDiscount: groupCouponDiscount,
         deliveryCharge,
         totalAmount,
         paymentMethod: parsed.paymentMethod,
@@ -196,6 +236,10 @@ router.post('/', async (req: AuthRequest, res: Response, next: NextFunction) => 
         type: 'order',
         link: '/dashboard/customer?tab=orders',
       });
+    }
+
+    if (couponIdToIncrement) {
+      await Coupon.findByIdAndUpdate(couponIdToIncrement, { $inc: { usedCount: 1 } });
     }
 
     if (parsed.paymentMethod === 'cod') {
