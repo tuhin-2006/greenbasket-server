@@ -87,7 +87,7 @@ router.post('/chat', aiLimiter, async (req: Request, res: Response, next: NextFu
     ].join('\n');
 
     const ai = new GoogleGenAI({ apiKey });
-    const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
     const result = await ai.models.generateContent({
       model,
