@@ -10,15 +10,18 @@ import aiRoutes from './routes/ai.routes.js';
 import authRoutes from './routes/auth.routes.js';
 import cartRoutes from './routes/cart.routes.js';
 import categoryRoutes from './routes/category.routes.js';
+import couponRoutes from './routes/coupon.routes.js';
 import customerRoutes from './routes/customer.routes.js';
 import managerRoutes from './routes/manager.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import orderRoutes from './routes/order.routes.js';
 import paymentRoutes, { handleStripeWebhook } from './routes/payment.routes.js';
 import productRoutes from './routes/product.routes.js';
+import reviewRoutes from './routes/review.routes.js';
 import storeRoutes from './routes/store.routes.js';
 import uploadRoutes from './routes/upload.routes.js';
 import userRoutes from './routes/user.routes.js';
+import wishlistRoutes from './routes/wishlist.routes.js';
 
 const app: Application = express();
 
@@ -94,6 +97,9 @@ app.use('/api/customer', customerRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/uploads', uploadRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/wishlist', wishlistRoutes);
+app.use('/api/coupons', couponRoutes);
+app.use('/api/reviews', reviewRoutes);
 
 // 404 handler (Express 5 compatible)
 app.use((_req: Request, res: Response) => {

@@ -15,6 +15,8 @@ export interface IProduct extends Document {
   stock: number;
   isAvailable: boolean;
   isFeatured: boolean;
+  averageRating: number;
+  reviewCount: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -35,6 +37,8 @@ const productSchema = new Schema<IProduct>(
     stock: { type: Number, required: true, min: 0, default: 0 },
     isAvailable: { type: Boolean, default: true, index: true },
     isFeatured: { type: Boolean, default: false, index: true },
+    averageRating: { type: Number, default: 0, min: 0, max: 5 },
+    reviewCount: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true },
 );

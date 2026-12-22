@@ -38,6 +38,8 @@ function serializeProduct(p: InstanceType<typeof Product>) {
     stock: p.stock,
     isAvailable: p.isAvailable && p.stock > 0,
     isFeatured: p.isFeatured,
+    averageRating: p.averageRating || 0,
+    reviewCount: p.reviewCount || 0,
     createdAt: p.createdAt,
   };
 }
