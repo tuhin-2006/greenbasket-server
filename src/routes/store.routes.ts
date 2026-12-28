@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticate, authorizeRoles, type AuthRequest } from '../middlewares/auth.middleware.js';
 import { Product } from '../models/Product.js';
 import { Store } from '../models/Store.js';
+import { User } from '../models/User.js';
 import { toSlug } from '../utils/slug.js';
 
 const router = Router();
@@ -73,6 +74,42 @@ router.post(
         status: 'active',
       });
       res.status(201).json({ success: true, data: store });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// Manager updates their own assigned store (syncs storeName on User & Products)
+router.patch(
+  '/my',
+  authenticate,
+  authorizeRoles('manager', 'admin'),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = storeSchema.partial().parse(req.body);
+      const store = await Store.findOne({ manager: req.user!._id });
+      if (!store) {
+        res.status(404).json({ success: false, message: 'No store is assigned to your account.' });
+        return;
+      }
+
+      const previousName = store.name;
+      if (parsed.name !== undefined) store.name = parsed.name;
+      if (parsed.description !== undefined) store.description = parsed.description;
+      if (parsed.address !== undefined) store.address = parsed.address;
+      if (parsed.contact !== undefined) store.contact = parsed.contact;
+      if (parsed.logo !== undefined) store.logo = parsed.logo;
+      await store.save();
+
+      if (parsed.name && parsed.name !== previousName) {
+        await Promise.all([
+          User.findByIdAndUpdate(req.user!._id, { storeName: store.name }),
+          Product.updateMany({ store: store._id }, { $set: { storeName: store.name } }),
+        ]);
+      }
+
+      res.json({ success: true, message: 'Store details updated.', data: store });
     } catch (error) {
       next(error);
     }

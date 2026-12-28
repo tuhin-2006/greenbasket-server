@@ -101,7 +101,14 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
     res.json({
       success: true,
       data: {
-        store: { id: String(store._id), name: store.name, address: store.address },
+        store: {
+          id: String(store._id),
+          name: store.name,
+          address: store.address,
+          description: store.description || '',
+          contact: store.contact || '',
+          logo: store.logo || '',
+        },
         ...p,
         totalOrders: o.totalOrders,
         pendingOrders: o.pendingOrders,
