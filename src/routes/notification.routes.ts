@@ -19,7 +19,10 @@ router.get('/', async (req: AuthRequest, res: Response, next: NextFunction) => {
 
 router.patch('/read-all', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    await Notification.updateMany({ user: req.user!._id, isRead: false }, { $set: { isRead: true } });
+    await Notification.updateMany(
+      { user: req.user!._id, isRead: false },
+      { $set: { isRead: true } },
+    );
     res.json({ success: true, message: 'All notifications marked as read.' });
   } catch (error) {
     next(error);

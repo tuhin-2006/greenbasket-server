@@ -17,7 +17,22 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
             totalOrders: { $sum: 1 },
             pendingOrders: {
               $sum: {
-                $cond: [{ $in: ['$orderStatus', ['pending', 'confirmed', 'processing', 'ready_for_delivery', 'out_for_delivery']] }, 1, 0],
+                $cond: [
+                  {
+                    $in: [
+                      '$orderStatus',
+                      [
+                        'pending',
+                        'confirmed',
+                        'processing',
+                        'ready_for_delivery',
+                        'out_for_delivery',
+                      ],
+                    ],
+                  },
+                  1,
+                  0,
+                ],
               },
             },
             completedOrders: {
@@ -27,7 +42,18 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
               $sum: { $cond: [{ $eq: ['$orderStatus', 'cancelled'] }, 1, 0] },
             },
             totalSpent: {
-              $sum: { $cond: [{ $ne: ['$orderStatus', 'cancelled'] }, '$totalAmount', 0] },
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $ne: ['$orderStatus', 'cancelled'] },
+                      { $eq: ['$paymentStatus', 'paid'] },
+                    ],
+                  },
+                  '$totalAmount',
+                  0,
+                ],
+              },
             },
           },
         },

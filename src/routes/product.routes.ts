@@ -180,9 +180,7 @@ router.post(
         storeName: targetStore.name,
         price: parsed.price,
         discountPrice:
-          parsed.discountPrice && parsed.discountPrice < parsed.price
-            ? parsed.discountPrice
-            : null,
+          parsed.discountPrice && parsed.discountPrice < parsed.price ? parsed.discountPrice : null,
         unit: parsed.unit,
         stock: parsed.stock,
         isAvailable: parsed.stock > 0,
@@ -232,6 +230,19 @@ router.patch(
             : null;
       }
       if (parsed.unit) product.unit = parsed.unit;
+      if (parsed.category) {
+        let categoryDoc = await Category.findOne({
+          $or: [{ name: parsed.category }, { slug: toSlug(parsed.category) }],
+        });
+        if (!categoryDoc) {
+          categoryDoc = await Category.create({
+            name: parsed.category,
+            slug: toSlug(parsed.category),
+          });
+        }
+        product.category = categoryDoc._id;
+        product.categoryName = categoryDoc.name;
+      }
       if (parsed.stock !== undefined) {
         product.stock = parsed.stock;
         product.isAvailable = parsed.stock > 0;

@@ -68,7 +68,16 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
             },
             totalSales: {
               $sum: {
-                $cond: [{ $ne: ['$orderStatus', 'cancelled'] }, '$totalAmount', 0],
+                $cond: [
+                  {
+                    $and: [
+                      { $ne: ['$orderStatus', 'cancelled'] },
+                      { $eq: ['$paymentStatus', 'paid'] },
+                    ],
+                  },
+                  '$totalAmount',
+                  0,
+                ],
               },
             },
           },

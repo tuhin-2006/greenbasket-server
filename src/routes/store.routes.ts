@@ -81,7 +81,7 @@ router.post(
 
 router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const store = await Store.findById(req.params.id).populate('manager', 'name email');
+    const store = await Store.findById(req.params.id).populate('manager', 'name');
     if (!store) {
       res.status(404).json({ success: false, message: 'Store not found.' });
       return;

@@ -57,27 +57,31 @@ router.get('/product/:productId', async (req: Request, res: Response, next: Next
 });
 
 // Check if current logged-in customer has purchased this product
-router.get('/eligibility/:productId', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {
-  try {
-    const productId = Array.isArray(req.params.productId)
-      ? req.params.productId[0]
-      : req.params.productId;
-    if (!productId || !mongoose.Types.ObjectId.isValid(productId)) {
-      res.json({ success: true, canReview: false });
-      return;
+router.get(
+  '/eligibility/:productId',
+  authenticate,
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const productId = Array.isArray(req.params.productId)
+        ? req.params.productId[0]
+        : req.params.productId;
+      if (!productId || !mongoose.Types.ObjectId.isValid(productId)) {
+        res.json({ success: true, canReview: false });
+        return;
+      }
+
+      const purchase = await Order.exists({
+        customer: req.user!._id,
+        'items.product': new mongoose.Types.ObjectId(productId),
+        orderStatus: { $ne: 'cancelled' },
+      });
+
+      res.json({ success: true, canReview: Boolean(purchase) });
+    } catch (error) {
+      next(error);
     }
-
-    const purchase = await Order.exists({
-      customer: req.user!._id,
-      'items.product': new mongoose.Types.ObjectId(productId),
-      orderStatus: { $ne: 'cancelled' },
-    });
-
-    res.json({ success: true, canReview: Boolean(purchase) });
-  } catch (error) {
-    next(error);
-  }
-});
+  },
+);
 
 // Create or update a review — strictly restricted to customers who purchased the product
 router.post('/', authenticate, async (req: AuthRequest, res: Response, next: NextFunction) => {

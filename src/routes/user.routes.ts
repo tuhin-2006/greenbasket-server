@@ -77,6 +77,7 @@ router.patch('/change-password', async (req: AuthRequest, res: Response, next: N
     }
 
     user.passwordHash = await hashPassword(parsed.newPassword);
+    user.refreshTokenHash = null;
     await user.save();
     res.json({ success: true, message: 'Password updated successfully.' });
   } catch (error) {
@@ -87,7 +88,10 @@ router.patch('/change-password', async (req: AuthRequest, res: Response, next: N
 // Saved delivery addresses
 router.get('/addresses', async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const addresses = await Address.find({ user: req.user!._id }).sort({ isDefault: -1, createdAt: -1 });
+    const addresses = await Address.find({ user: req.user!._id }).sort({
+      isDefault: -1,
+      createdAt: -1,
+    });
     res.json({ success: true, data: addresses });
   } catch (error) {
     next(error);

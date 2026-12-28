@@ -107,7 +107,9 @@ router.post('/chat', aiLimiter, async (req: Request, res: Response, next: NextFu
         reply = json.reply.trim();
       }
       if (Array.isArray(json.recommendedProductIds)) {
-        candidateIds = json.recommendedProductIds.filter((id): id is string => typeof id === 'string');
+        candidateIds = json.recommendedProductIds.filter(
+          (id): id is string => typeof id === 'string',
+        );
       }
     } catch {
       if (rawText.trim()) reply = rawText.trim();
@@ -119,9 +121,7 @@ router.post('/chat', aiLimiter, async (req: Request, res: Response, next: NextFu
       .slice(0, 4);
 
     const verifiedDocs =
-      validObjectIds.length > 0
-        ? await Product.find({ _id: { $in: validObjectIds } })
-        : [];
+      validObjectIds.length > 0 ? await Product.find({ _id: { $in: validObjectIds } }) : [];
 
     const recommendedProducts = verifiedDocs.map((p) => ({
       _id: String(p._id),

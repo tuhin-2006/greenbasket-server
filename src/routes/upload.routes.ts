@@ -10,19 +10,16 @@ const ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const uploadSchema = z.object({
   image: z.string().min(1, 'Image data is required.'),
-  mimeType: z.string().refine((m) => ALLOWED_MIMES.has(m), 'Only JPEG, PNG, and WebP images are allowed.'),
+  mimeType: z
+    .string()
+    .refine((m) => ALLOWED_MIMES.has(m), 'Only JPEG, PNG, and WebP images are allowed.'),
 });
 
 function configureCloudinary(): boolean {
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
   const apiKey = process.env.CLOUDINARY_API_KEY;
   const apiSecret = process.env.CLOUDINARY_API_SECRET;
-  if (
-    !cloudName ||
-    !apiKey ||
-    !apiSecret ||
-    cloudName.includes('your_cloud_name')
-  ) {
+  if (!cloudName || !apiKey || !apiSecret || cloudName.includes('your_cloud_name')) {
     return false;
   }
   cloudinary.config({
@@ -49,9 +46,7 @@ router.post(
       }
 
       const parsed = uploadSchema.parse(req.body);
-      const base64Payload = parsed.image.includes(',')
-        ? parsed.image.split(',')[1]
-        : parsed.image;
+      const base64Payload = parsed.image.includes(',') ? parsed.image.split(',')[1] : parsed.image;
       const byteLength = Buffer.byteLength(base64Payload, 'base64');
 
       if (byteLength > MAX_BYTES) {

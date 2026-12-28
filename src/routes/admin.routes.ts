@@ -49,7 +49,9 @@ router.get('/overview', async (_req, res: Response, next: NextFunction) => {
         { $match: { status: 'paid' } },
         {
           $group: {
-            _id: { $dateToString: { format: '%Y-%m', date: '$createdAt' } },
+            _id: {
+              $dateToString: { format: '%Y-%m', date: { $ifNull: ['$paidAt', '$createdAt'] } },
+            },
             revenue: { $sum: '$amount' },
             transactions: { $sum: 1 },
           },
@@ -65,7 +67,12 @@ router.get('/overview', async (_req, res: Response, next: NextFunction) => {
         { $group: { _id: '$orderStatus', count: { $sum: 1 } } },
         { $sort: { count: -1 } },
       ]),
-      Order.find().sort({ createdAt: -1 }).limit(5).select('orderNumber customerName storeName totalAmount orderStatus paymentStatus createdAt'),
+      Order.find()
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .select(
+          'orderNumber customerName storeName totalAmount orderStatus paymentStatus createdAt',
+        ),
     ]);
 
     const orders = orderStats[0] || { totalOrders: 0, pendingOrders: 0, deliveredOrders: 0 };
@@ -83,7 +90,10 @@ router.get('/overview', async (_req, res: Response, next: NextFunction) => {
         deliveredOrders: orders.deliveredOrders,
         totalRevenue,
         monthlyRevenue,
-        categoryDistribution: categoryDistribution.map((c) => ({ name: c._id || 'Other', value: c.count })),
+        categoryDistribution: categoryDistribution.map((c) => ({
+          name: c._id || 'Other',
+          value: c.count,
+        })),
         orderStatusBreakdown: orderStatusBreakdown.map((o) => ({ name: o._id, value: o.count })),
         recentOrders,
       },
@@ -173,7 +183,9 @@ router.patch('/users/:id/status', async (req, res: Response, next: NextFunction)
     ).select('name email role status');
 
     if (!user) {
-      res.status(404).json({ success: false, message: 'User not found or cannot modify admin account.' });
+      res
+        .status(404)
+        .json({ success: false, message: 'User not found or cannot modify admin account.' });
       return;
     }
     res.json({ success: true, data: user });
@@ -263,7 +275,10 @@ router.get('/products', async (req, res: Response, next: NextFunction) => {
       filter.name = regex;
     }
     const [products, total] = await Promise.all([
-      Product.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+      Product.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
       Product.countDocuments(filter),
     ]);
     res.json({
@@ -286,7 +301,10 @@ router.get('/transactions', async (req, res: Response, next: NextFunction) => {
       filter.status = req.query.status.trim();
     }
     const [transactions, total] = await Promise.all([
-      Payment.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+      Payment.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
       Payment.countDocuments(filter),
     ]);
     res.json({

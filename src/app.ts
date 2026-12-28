@@ -62,11 +62,7 @@ app.use(
 );
 
 // IMPORTANT: Mount Stripe webhook BEFORE express.json() so signature verification gets raw bytes
-app.post(
-  '/api/payments/webhook',
-  express.raw({ type: 'application/json' }),
-  handleStripeWebhook,
-);
+app.post('/api/payments/webhook', express.raw({ type: 'application/json' }), handleStripeWebhook);
 
 // Parsers
 app.use(express.json({ limit: '10mb' }));

@@ -118,4 +118,12 @@ const orderSchema = new Schema<IOrder>(
   { timestamps: true },
 );
 
+orderSchema.index(
+  { customer: 1, idempotencyKey: 1, store: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: 'string', $gt: '' } },
+  },
+);
+
 export const Order = mongoose.model<IOrder>('Order', orderSchema);

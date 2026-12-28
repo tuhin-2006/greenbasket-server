@@ -14,10 +14,15 @@ export function getStripeClient(): Stripe | null {
   return new Stripe(key);
 }
 
-export async function createOrderCheckoutSession(orderOrOrders: IOrder | IOrder[], customerEmail: string) {
+export async function createOrderCheckoutSession(
+  orderOrOrders: IOrder | IOrder[],
+  customerEmail: string,
+) {
   const stripe = getStripeClient();
   if (!stripe) {
-    throw new Error('Stripe is not configured on the server. Set STRIPE_SECRET_KEY in server/.env.');
+    throw new Error(
+      'Stripe is not configured on the server. Set STRIPE_SECRET_KEY in server/.env.',
+    );
   }
 
   const orders = Array.isArray(orderOrOrders) ? orderOrOrders : [orderOrOrders];
@@ -104,7 +109,9 @@ export async function fulfillPaidOrders(
   }
 
   await Promise.all(
-    unpaidOrders.map(async (order, index) => {
+    orders.map(async (order, originalIndex) => {
+      if (order.paymentStatus === 'paid') return;
+
       order.paymentStatus = 'paid';
       if (order.orderStatus === 'pending') {
         order.orderStatus = 'confirmed';
@@ -118,7 +125,7 @@ export async function fulfillPaidOrders(
       if (stripeSessionId) {
         updateFields.stripeSessionId = stripeSessionId;
         updateFields.transactionId =
-          orders.length > 1 ? `${stripeSessionId}_${index + 1}` : stripeSessionId;
+          orders.length > 1 ? `${stripeSessionId}_${originalIndex + 1}` : stripeSessionId;
       }
       if (paymentIntentId) {
         updateFields.paymentIntentId = paymentIntentId;
@@ -136,8 +143,14 @@ export async function fulfillPaidOrders(
     }),
   );
 
-  // Clear customer's cart only after verified payment confirmation
-  await Cart.findOneAndUpdate({ user: orders[0].customer }, { $set: { items: [] } });
+  // Remove only the purchased products from the customer's cart after verified payment
+  const purchasedProductIds = unpaidOrders.flatMap((o) => o.items.map((item) => item.product));
+  if (purchasedProductIds.length > 0) {
+    await Cart.findOneAndUpdate(
+      { user: orders[0].customer },
+      { $pull: { items: { product: { $in: purchasedProductIds } } } },
+    );
+  }
 
   return orders;
 }
@@ -199,8 +212,17 @@ export async function markPaymentOutcome(
 }
 
 export async function recordWebhookEventOnce(eventId: string, type: string): Promise<boolean> {
-  const existing = await WebhookEvent.findOne({ eventId });
-  if (existing) return false;
-  await WebhookEvent.create({ eventId, type });
-  return true;
+  try {
+    await WebhookEvent.create({ eventId, type });
+    return true;
+  } catch (err: unknown) {
+    if (typeof err === 'object' && err !== null && 'code' in err && err.code === 11000) {
+      return false;
+    }
+    throw err;
+  }
+}
+
+export async function releaseWebhookEvent(eventId: string): Promise<void> {
+  await WebhookEvent.deleteOne({ eventId });
 }

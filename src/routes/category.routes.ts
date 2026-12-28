@@ -13,7 +13,7 @@ const categorySchema = z.object({
   isActive: z.boolean().optional(),
 });
 
-// Public list
+// Public list (active only)
 router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const categories = await Category.find({ isActive: true }).sort({ name: 1 });
@@ -22,6 +22,21 @@ router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
     next(error);
   }
 });
+
+// Admin list (includes inactive categories)
+router.get(
+  '/all',
+  authenticate,
+  authorizeRoles('admin'),
+  async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      const categories = await Category.find().sort({ name: 1 });
+      res.json({ success: true, data: categories });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
 
 // Admin CRUD
 router.post(

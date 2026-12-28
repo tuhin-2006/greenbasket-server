@@ -68,7 +68,9 @@ export async function register(req: Request, res: Response, next: NextFunction):
 export async function login(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const parsed = loginSchema.parse(req.body);
-    const user = await User.findOne({ email: parsed.email }).select('+passwordHash +refreshTokenHash');
+    const user = await User.findOne({ email: parsed.email }).select(
+      '+passwordHash +refreshTokenHash',
+    );
 
     if (!user || !user.passwordHash) {
       res.status(401).json({
