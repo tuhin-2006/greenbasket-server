@@ -77,7 +77,27 @@ async function seed(): Promise<void> {
     console.log('SEED_ADMIN_EMAIL or SEED_ADMIN_PASSWORD not set — skipped Admin seed.');
   }
 
-  // 2. Repeatable Grocery Categories
+  // 2. Optional Demo Customer account (never overwrites an existing account)
+  const customerEmail = process.env.SEED_CUSTOMER_EMAIL?.trim().toLowerCase();
+  const customerPassword = process.env.SEED_CUSTOMER_PASSWORD;
+  if (customerEmail && customerPassword) {
+    const existingCustomer = await User.findOne({ email: customerEmail });
+    if (!existingCustomer) {
+      await User.create({
+        name: 'Demo Customer',
+        email: customerEmail,
+        passwordHash: await hashPassword(customerPassword),
+        role: 'customer',
+        status: 'active',
+        provider: 'local',
+      });
+      console.log(`Seeded Demo Customer account: ${customerEmail}`);
+    } else {
+      console.log(`Customer account already exists — skipped overwrite: ${customerEmail}`);
+    }
+  }
+
+  // 3. Repeatable Grocery Categories
   const categoryMap = new Map<string, { _id: mongoose.Types.ObjectId; name: string }>();
   for (const cat of SEED_CATEGORIES) {
     const slug = toSlug(cat.name);
