@@ -179,13 +179,63 @@ router.patch(
     try {
       const parsed = z
         .object({
+          code: z
+            .string()
+            .trim()
+            .min(3, 'Coupon code must be at least 3 characters.')
+            .max(30)
+            .transform((v) => v.toUpperCase())
+            .optional(),
+          description: z.string().trim().max(240).optional(),
+          discountType: z.enum(['percentage', 'fixed']).optional(),
+          discountValue: z.coerce
+            .number()
+            .positive('Discount value must be greater than 0.')
+            .optional(),
+          minOrderAmount: z.coerce.number().min(0).optional(),
+          maxDiscountAmount: z.coerce.number().min(0).nullable().optional(),
           isActive: z.boolean().optional(),
           usageLimit: z.coerce.number().int().min(1).nullable().optional(),
-          expiresAt: z.string().optional(),
+          expiresAt: z.string().min(1).optional(),
         })
         .parse(req.body);
 
+      const existing = await Coupon.findById(req.params.id);
+      if (!existing) {
+        res.status(404).json({ success: false, message: 'Coupon not found.' });
+        return;
+      }
+
+      const nextDiscountType = parsed.discountType ?? existing.discountType;
+      const nextDiscountValue = parsed.discountValue ?? existing.discountValue;
+      if (nextDiscountType === 'percentage' && nextDiscountValue > 90) {
+        res.status(400).json({
+          success: false,
+          message: 'Percentage discount cannot exceed 90%.',
+        });
+        return;
+      }
+
+      if (parsed.code !== undefined && parsed.code !== existing.code) {
+        const duplicate = await Coupon.findOne({ code: parsed.code, _id: { $ne: existing._id } });
+        if (duplicate) {
+          res.status(409).json({
+            success: false,
+            message: `Coupon code "${parsed.code}" already exists.`,
+          });
+          return;
+        }
+      }
+
       const update: Record<string, unknown> = {};
+      if (parsed.code !== undefined) update.code = parsed.code;
+      if (parsed.description !== undefined) update.description = parsed.description;
+      if (parsed.discountType !== undefined) update.discountType = parsed.discountType;
+      if (parsed.discountValue !== undefined) update.discountValue = parsed.discountValue;
+      if (parsed.minOrderAmount !== undefined) update.minOrderAmount = parsed.minOrderAmount;
+      if (parsed.maxDiscountAmount !== undefined) {
+        update.maxDiscountAmount = parsed.maxDiscountAmount || null;
+      }
       if (parsed.isActive !== undefined) update.isActive = parsed.isActive;
       if (parsed.usageLimit !== undefined) update.usageLimit = parsed.usageLimit;
       if (parsed.expiresAt) {
@@ -197,12 +247,11 @@ router.patch(
         update.expiresAt = expiresDate;
       }
 
-      const coupon = await Coupon.findByIdAndUpdate(req.params.id, update, { new: true });
-      if (!coupon) {
-        res.status(404).json({ success: false, message: 'Coupon not found.' });
-        return;
-      }
-      res.json({ success: true, data: coupon });
+      const coupon = await Coupon.findByIdAndUpdate(req.params.id, update, {
+        new: true,
+        runValidators: true,
+      });
+      res.json({ success: true, message: 'Coupon updated.', data: coupon });
     } catch (error) {
       next(error);
     }
