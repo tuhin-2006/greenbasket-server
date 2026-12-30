@@ -291,25 +291,134 @@ router.get('/products', async (req, res: Response, next: NextFunction) => {
   }
 });
 
-// Transactions with status filter & pagination
+// All Orders across all stores (Admin view with search, filters, summary & pagination)
+router.get('/orders', async (req, res: Response, next: NextFunction) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
+    const filter: Record<string, unknown> = {};
+
+    if (typeof req.query.status === 'string' && req.query.status.trim()) {
+      filter.orderStatus = req.query.status.trim();
+    }
+    if (typeof req.query.paymentStatus === 'string' && req.query.paymentStatus.trim()) {
+      filter.paymentStatus = req.query.paymentStatus.trim();
+    }
+    if (typeof req.query.search === 'string' && req.query.search.trim()) {
+      const regex = new RegExp(req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ orderNumber: regex }, { customerName: regex }, { storeName: regex }];
+    }
+
+    const [orders, total, summaryAgg] = await Promise.all([
+      Order.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit),
+      Order.countDocuments(filter),
+      Order.aggregate([
+        {
+          $group: {
+            _id: null,
+            totalOrders: { $sum: 1 },
+            pendingOrders: {
+              $sum: { $cond: [{ $eq: ['$orderStatus', 'pending'] }, 1, 0] },
+            },
+            deliveredOrders: {
+              $sum: { $cond: [{ $eq: ['$orderStatus', 'delivered'] }, 1, 0] },
+            },
+            cancelledOrders: {
+              $sum: { $cond: [{ $eq: ['$orderStatus', 'cancelled'] }, 1, 0] },
+            },
+          },
+        },
+      ]),
+    ]);
+
+    const summary = summaryAgg[0] || {
+      totalOrders: 0,
+      pendingOrders: 0,
+      deliveredOrders: 0,
+      cancelledOrders: 0,
+    };
+
+    res.json({
+      success: true,
+      data: orders,
+      summary: {
+        totalOrders: summary.totalOrders,
+        pendingOrders: summary.pendingOrders,
+        deliveredOrders: summary.deliveredOrders,
+        cancelledOrders: summary.cancelledOrders,
+      },
+      pagination: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Transactions with search, status/method filter, summary & pagination
 router.get('/transactions', async (req, res: Response, next: NextFunction) => {
   try {
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 10));
     const filter: Record<string, unknown> = {};
+
     if (typeof req.query.status === 'string' && req.query.status.trim()) {
       filter.status = req.query.status.trim();
     }
-    const [transactions, total] = await Promise.all([
+    if (typeof req.query.method === 'string' && ['stripe', 'cod'].includes(req.query.method)) {
+      filter.method = req.query.method;
+    }
+    if (typeof req.query.search === 'string' && req.query.search.trim()) {
+      const regex = new RegExp(req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ transactionId: regex }, { orderNumber: regex }, { customerName: regex }];
+    }
+
+    const [transactions, total, summaryAgg] = await Promise.all([
       Payment.find(filter)
+        .populate(
+          'order',
+          'storeName orderStatus paymentStatus deliveryAddress items subtotal discount deliveryCharge totalAmount',
+        )
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit),
       Payment.countDocuments(filter),
+      Payment.aggregate([
+        {
+          $group: {
+            _id: null,
+            totalCount: { $sum: 1 },
+            paidAmount: { $sum: { $cond: [{ $eq: ['$status', 'paid'] }, '$amount', 0] } },
+            paidCount: { $sum: { $cond: [{ $eq: ['$status', 'paid'] }, 1, 0] } },
+            pendingCount: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } },
+            issueCount: {
+              $sum: { $cond: [{ $in: ['$status', ['failed', 'cancelled', 'refunded']] }, 1, 0] },
+            },
+          },
+        },
+      ]),
     ]);
+
+    const summary = summaryAgg[0] || {
+      totalCount: 0,
+      paidAmount: 0,
+      paidCount: 0,
+      pendingCount: 0,
+      issueCount: 0,
+    };
+
     res.json({
       success: true,
       data: transactions,
+      summary: {
+        totalCount: summary.totalCount,
+        paidAmount: Number((summary.paidAmount || 0).toFixed(2)),
+        paidCount: summary.paidCount,
+        pendingCount: summary.pendingCount,
+        issueCount: summary.issueCount,
+      },
       pagination: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
     });
   } catch (error) {
