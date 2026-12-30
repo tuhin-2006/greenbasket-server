@@ -2,13 +2,13 @@ import { Router, type NextFunction, type Response } from 'express';
 import { authenticate, authorizeRoles, type AuthRequest } from '../middlewares/auth.middleware.js';
 import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
-import { Store } from '../models/Store.js';
+import { ensureManagerStore } from '../utils/store.js';
 
 const router = Router();
 router.use(authenticate, authorizeRoles('manager', 'admin'));
 
 async function resolveManagerStore(userId: string) {
-  return Store.findOne({ manager: userId });
+  return ensureManagerStore(userId);
 }
 
 // Store Manager Overview (strictly scoped to assigned store)
@@ -28,12 +28,13 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
           pendingOrders: 0,
           completedOrders: 0,
           totalSales: 0,
+          recentOrders: [],
         },
       });
       return;
     }
 
-    const [productStats, orderStats] = await Promise.all([
+    const [productStats, orderStats, recentOrders] = await Promise.all([
       Product.aggregate([
         { $match: { store: store._id } },
         {
@@ -83,6 +84,7 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
           },
         },
       ]),
+      Order.find({ store: store._id }).sort({ createdAt: -1 }).limit(5),
     ]);
 
     const p = productStats[0] || {
@@ -114,6 +116,7 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
         pendingOrders: o.pendingOrders,
         completedOrders: o.completedOrders,
         totalSales: Number((o.totalSales || 0).toFixed(2)),
+        recentOrders,
       },
     });
   } catch (error) {

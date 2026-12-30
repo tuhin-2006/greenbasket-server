@@ -303,6 +303,17 @@ router.post('/', async (req: AuthRequest, res: Response, next: NextFunction) => 
         type: 'order',
         link: '/dashboard/customer?tab=orders',
       });
+
+      const storeDoc = await Store.findById(group.storeId).select('manager');
+      if (storeDoc?.manager) {
+        await createNotification({
+          user: storeDoc.manager,
+          title: 'New Store Order',
+          message: `Order ${order.orderNumber} ($${totalAmount.toFixed(2)}) received from ${req.user!.name}.`,
+          type: 'order',
+          link: '/dashboard/manager?tab=orders',
+        });
+      }
     }
 
     if (parsed.paymentMethod === 'cod') {

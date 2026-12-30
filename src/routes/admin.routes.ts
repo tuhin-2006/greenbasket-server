@@ -8,6 +8,7 @@ import { Product } from '../models/Product.js';
 import { Store } from '../models/Store.js';
 import { User } from '../models/User.js';
 import { toSlug } from '../utils/slug.js';
+import { ensureManagerStore } from '../utils/store.js';
 
 const router = Router();
 router.use(authenticate, authorizeRoles('admin'));
@@ -136,6 +137,9 @@ router.patch('/managers/:id/status', async (req, res: Response, next: NextFuncti
       res.status(404).json({ success: false, message: 'Store Manager not found.' });
       return;
     }
+    if (parsed.status === 'active') {
+      await ensureManagerStore(manager._id);
+    }
     await createNotification({
       user: manager._id,
       title: parsed.status === 'active' ? 'Manager Account Approved' : 'Account Status Updated',
@@ -187,6 +191,9 @@ router.patch('/users/:id/status', async (req, res: Response, next: NextFunction)
         .status(404)
         .json({ success: false, message: 'User not found or cannot modify admin account.' });
       return;
+    }
+    if (user.role === 'manager' && parsed.status === 'active') {
+      await ensureManagerStore(user._id);
     }
     res.json({ success: true, data: user });
   } catch (error) {
