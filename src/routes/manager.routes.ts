@@ -26,7 +26,9 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
           outOfStockProducts: 0,
           totalOrders: 0,
           pendingOrders: 0,
+          inProgressOrders: 0,
           completedOrders: 0,
+          cancelledOrders: 0,
           totalSales: 0,
           recentOrders: [],
         },
@@ -64,8 +66,25 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
             pendingOrders: {
               $sum: { $cond: [{ $eq: ['$orderStatus', 'pending'] }, 1, 0] },
             },
+            inProgressOrders: {
+              $sum: {
+                $cond: [
+                  {
+                    $in: [
+                      '$orderStatus',
+                      ['confirmed', 'processing', 'ready_for_delivery', 'out_for_delivery'],
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
             completedOrders: {
               $sum: { $cond: [{ $eq: ['$orderStatus', 'delivered'] }, 1, 0] },
+            },
+            cancelledOrders: {
+              $sum: { $cond: [{ $eq: ['$orderStatus', 'cancelled'] }, 1, 0] },
             },
             totalSales: {
               $sum: {
@@ -96,7 +115,9 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
     const o = orderStats[0] || {
       totalOrders: 0,
       pendingOrders: 0,
+      inProgressOrders: 0,
       completedOrders: 0,
+      cancelledOrders: 0,
       totalSales: 0,
     };
 
@@ -114,7 +135,9 @@ router.get('/overview', async (req: AuthRequest, res: Response, next: NextFuncti
         ...p,
         totalOrders: o.totalOrders,
         pendingOrders: o.pendingOrders,
+        inProgressOrders: o.inProgressOrders,
         completedOrders: o.completedOrders,
+        cancelledOrders: o.cancelledOrders,
         totalSales: Number((o.totalSales || 0).toFixed(2)),
         recentOrders,
       },

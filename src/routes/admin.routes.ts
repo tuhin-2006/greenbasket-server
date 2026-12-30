@@ -242,15 +242,29 @@ router.patch('/stores/:id', async (req, res: Response, next: NextFunction) => {
   try {
     const schema = z.object({
       name: z.string().trim().min(2).max(100).optional(),
+      managerId: z.string().min(1).optional(),
       address: z.string().trim().min(5).max(250).optional(),
       contact: z.string().trim().max(40).optional(),
       status: z.enum(['active', 'inactive', 'pending']).optional(),
     });
     const parsed = schema.parse(req.body);
-    const store = await Store.findByIdAndUpdate(req.params.id, parsed, { new: true });
+    const update: Record<string, unknown> = {};
+    if (parsed.name !== undefined) update.name = parsed.name;
+    if (parsed.address !== undefined) update.address = parsed.address;
+    if (parsed.contact !== undefined) update.contact = parsed.contact;
+    if (parsed.status !== undefined) update.status = parsed.status;
+    if (parsed.managerId !== undefined) update.manager = parsed.managerId;
+
+    const store = await Store.findByIdAndUpdate(req.params.id, update, { new: true }).populate(
+      'manager',
+      'name email',
+    );
     if (!store) {
       res.status(404).json({ success: false, message: 'Store not found.' });
       return;
+    }
+    if (parsed.managerId) {
+      await User.findByIdAndUpdate(parsed.managerId, { storeName: store.name, status: 'active' });
     }
     res.json({ success: true, data: store });
   } catch (error) {
