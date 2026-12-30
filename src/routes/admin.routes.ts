@@ -312,7 +312,7 @@ router.get('/products', async (req, res: Response, next: NextFunction) => {
   }
 });
 
-// All Orders across all stores (Admin view with search, filters, summary & pagination)
+// All Orders across all stores (Admin view with search, store/date/payment filters, sort, summary & pagination)
 router.get('/orders', async (req, res: Response, next: NextFunction) => {
   try {
     const page = Math.max(1, Number(req.query.page) || 1);
@@ -325,14 +325,45 @@ router.get('/orders', async (req, res: Response, next: NextFunction) => {
     if (typeof req.query.paymentStatus === 'string' && req.query.paymentStatus.trim()) {
       filter.paymentStatus = req.query.paymentStatus.trim();
     }
+    if (
+      typeof req.query.paymentMethod === 'string' &&
+      ['stripe', 'cod'].includes(req.query.paymentMethod)
+    ) {
+      filter.paymentMethod = req.query.paymentMethod;
+    }
+    if (typeof req.query.store === 'string' && req.query.store.trim()) {
+      filter.storeName = req.query.store.trim();
+    }
+    if (typeof req.query.dateFrom === 'string' || typeof req.query.dateTo === 'string') {
+      const range: Record<string, Date> = {};
+      if (typeof req.query.dateFrom === 'string' && req.query.dateFrom.trim()) {
+        const from = new Date(`${req.query.dateFrom.trim()}T00:00:00.000Z`);
+        if (!Number.isNaN(from.getTime())) range.$gte = from;
+      }
+      if (typeof req.query.dateTo === 'string' && req.query.dateTo.trim()) {
+        const to = new Date(`${req.query.dateTo.trim()}T23:59:59.999Z`);
+        if (!Number.isNaN(to.getTime())) range.$lte = to;
+      }
+      if (Object.keys(range).length > 0) filter.createdAt = range;
+    }
     if (typeof req.query.search === 'string' && req.query.search.trim()) {
       const regex = new RegExp(req.query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      filter.$or = [{ orderNumber: regex }, { customerName: regex }, { storeName: regex }];
+      filter.$or = [
+        { orderNumber: regex },
+        { customerName: regex },
+        { storeName: regex },
+        { 'deliveryAddress.phone': regex },
+      ];
     }
 
-    const [orders, total, summaryAgg] = await Promise.all([
+    let sortOption: Record<string, 1 | -1> = { createdAt: -1 };
+    if (req.query.sort === 'oldest') sortOption = { createdAt: 1 };
+    else if (req.query.sort === 'amount_desc') sortOption = { totalAmount: -1 };
+    else if (req.query.sort === 'amount_asc') sortOption = { totalAmount: 1 };
+
+    const [orders, total, summaryAgg, filteredAgg, stores] = await Promise.all([
       Order.find(filter)
-        .sort({ createdAt: -1 })
+        .sort(sortOption)
         .skip((page - 1) * limit)
         .limit(limit),
       Order.countDocuments(filter),
@@ -341,35 +372,61 @@ router.get('/orders', async (req, res: Response, next: NextFunction) => {
           $group: {
             _id: null,
             totalOrders: { $sum: 1 },
-            pendingOrders: {
-              $sum: { $cond: [{ $eq: ['$orderStatus', 'pending'] }, 1, 0] },
+            pendingOrders: { $sum: { $cond: [{ $eq: ['$orderStatus', 'pending'] }, 1, 0] } },
+            confirmedOrders: { $sum: { $cond: [{ $eq: ['$orderStatus', 'confirmed'] }, 1, 0] } },
+            processingOrders: { $sum: { $cond: [{ $eq: ['$orderStatus', 'processing'] }, 1, 0] } },
+            readyOrders: {
+              $sum: { $cond: [{ $eq: ['$orderStatus', 'ready_for_delivery'] }, 1, 0] },
             },
-            deliveredOrders: {
-              $sum: { $cond: [{ $eq: ['$orderStatus', 'delivered'] }, 1, 0] },
+            outForDeliveryOrders: {
+              $sum: { $cond: [{ $eq: ['$orderStatus', 'out_for_delivery'] }, 1, 0] },
             },
-            cancelledOrders: {
-              $sum: { $cond: [{ $eq: ['$orderStatus', 'cancelled'] }, 1, 0] },
-            },
+            deliveredOrders: { $sum: { $cond: [{ $eq: ['$orderStatus', 'delivered'] }, 1, 0] } },
+            cancelledOrders: { $sum: { $cond: [{ $eq: ['$orderStatus', 'cancelled'] }, 1, 0] } },
           },
         },
       ]),
+      Order.aggregate([
+        { $match: filter },
+        {
+          $group: {
+            _id: null,
+            filteredRevenue: { $sum: '$totalAmount' },
+          },
+        },
+      ]),
+      Store.find().select('name').sort({ name: 1 }),
     ]);
 
-    const summary = summaryAgg[0] || {
+    const s = summaryAgg[0] || {
       totalOrders: 0,
       pendingOrders: 0,
+      confirmedOrders: 0,
+      processingOrders: 0,
+      readyOrders: 0,
+      outForDeliveryOrders: 0,
       deliveredOrders: 0,
       cancelledOrders: 0,
     };
+    const inProgressOrders =
+      s.confirmedOrders + s.processingOrders + s.readyOrders + s.outForDeliveryOrders;
 
     res.json({
       success: true,
       data: orders,
+      stores: stores.map((st) => ({ _id: String(st._id), name: st.name })),
       summary: {
-        totalOrders: summary.totalOrders,
-        pendingOrders: summary.pendingOrders,
-        deliveredOrders: summary.deliveredOrders,
-        cancelledOrders: summary.cancelledOrders,
+        totalOrders: s.totalOrders,
+        pendingOrders: s.pendingOrders,
+        confirmedOrders: s.confirmedOrders,
+        processingOrders: s.processingOrders,
+        readyOrders: s.readyOrders,
+        outForDeliveryOrders: s.outForDeliveryOrders,
+        inProgressOrders,
+        deliveredOrders: s.deliveredOrders,
+        cancelledOrders: s.cancelledOrders,
+        filteredCount: total,
+        filteredRevenue: Number((filteredAgg[0]?.filteredRevenue || 0).toFixed(2)),
       },
       pagination: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
     });
